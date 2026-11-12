@@ -97,7 +97,7 @@ function card(s) {
   return `<div class="card ${cust ? 'cust' : z}" data-step="${s.id}">
     <h3>${esc(s.name)}</h3>
     <div class="meta">${esc(s.body)}${cust ? ' (מעדכן: מנהל האינטגרציה)' : ''} · הכדור אצל ${esc(ballOf(s))} · ${info}</div>
-    ${custLine(s, cur, el)}${edit ? remindRow(s, cur, el) : ''}
+    ${custLine(s, cur, el)}${edit ? remindRow(s, cur, el) : ''}${filesOf(s.id)}
     ${edit ? `<div class="row">
       <button class="btn primary" data-act="${status === 'doing' ? 'finish' : 'start'}">${status === 'doing' ? 'סיום השלב היום' : 'התחלת השלב היום'}</button>
       <label class="row">${status === 'doing' ? 'הסתיים' : 'התחיל'} בתאריך אחר: <input type="date" max="${S.today}" data-date="${status === 'doing' ? 'finish' : 'start'}"></label>
@@ -112,6 +112,13 @@ function card(s) {
 }
 
 const log = () => S.data?.log || [];
+const kb = (n) => (n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(1) + 'MB');
+// קבצים מצורפים לשלב. כולם מורידים, רק מנהל האינטגרציה מצרף ומסיר.
+function filesOf(sid, compact) {
+  const list = (S.data?.files || []).filter((f) => f.step_id === sid), mgr = S.user.role === 'manager';
+  if (!list.length && !mgr) return '';
+  return `<div class="files" data-files="${sid}">${list.map((f) => `<span class="file"><a href="/api/files/${f.id}" title="${esc(f.by || '')}, ${fmt(f.at.slice(0, 10))}">${esc(f.name)}</a> <span class="when">${kb(f.size)}</span>${mgr ? ` <button class="x" data-delfile="${f.id}" data-name="${esc(f.name)}" aria-label="הסרת הקובץ ${esc(f.name)}">×</button>` : ''}</span>`).join('')}${mgr ? `<label class="btn small attach">${compact ? 'צירוף' : 'צירוף קובץ'}<input type="file" hidden data-upload="${sid}"></label>` : ''}</div>`;
+}
 function custLine(s, cur, el) {
   if (s.side !== 'cust' || cur.status !== 'doing' || !(s.remind || []).some((n) => el >= n)) return '';
   const q = quietDays(s.id, cur, log(), S.holidays, S.today);
@@ -175,33 +182,33 @@ function mapDetail(id) {
 function viewAll() {
   const lab = { todo: 'לא התחיל', doing: 'בתהליך', done: 'הושלם' };
   let html = `<div class="row" style="margin-bottom:.75rem">${S.user.role !== 'viewer' ? '<button class="btn" id="openretro">הזנה בדיעבד</button>' : ''}<button class="btn" id="copystatus">העתקת דוח סטטוס</button></div>`;
-  html += '<div class="tablewrap"><table><thead><tr><th>שלב</th><th>גוף</th><th>סטטוס</th><th>תאריכים</th><th>ימי עבודה</th><th>תכנון</th><th>הכדור</th><th>עודכן על ידי</th></tr></thead><tbody>';
+  html += '<div class="tablewrap"><table><thead><tr><th>שלב</th><th>גוף</th><th>סטטוס</th><th>תאריכים</th><th>ימי עבודה</th><th>תכנון</th><th>הכדור</th><th>עודכן על ידי</th><th>קבצים</th></tr></thead><tbody>';
   PHASES.forEach((ph, i) => {
-    html += `<tr class="phase"><td colspan="8">${ph}</td></tr>`;
+    html += `<tr class="phase"><td colspan="9">${ph}</td></tr>`;
     for (const s of STEPS.filter((x) => x.phase === i)) {
       const cur = st()[s.id] || {};
       if (s.side === 'gate') {
         const g = gateState(s, st());
         const can = canEdit(S.user, s, cur) && g === 'passed';
-        html += `<tr data-step="${s.id}"><td><b>${esc(s.name)}</b></td><td>${esc(s.body || 'מנהל האינטגרציה')}</td><td><span class="badge ${g === 'passed' ? 'ok' : g === 'ready' ? 'buf' : 'todo'}">${g === 'passed' ? 'אושר' : g === 'ready' ? 'ממתין לאישור' : 'עוד לא'}</span></td><td>${fmt(cur.approved_at)}</td><td></td><td></td><td></td><td>${esc(cur.approved_by || '')} ${can ? '<button class="btn small" data-act="unapprove">ביטול אישור</button>' : ''}</td></tr>`;
+        html += `<tr data-step="${s.id}"><td><b>${esc(s.name)}</b></td><td>${esc(s.body || 'מנהל האינטגרציה')}</td><td><span class="badge ${g === 'passed' ? 'ok' : g === 'ready' ? 'buf' : 'todo'}">${g === 'passed' ? 'אושר' : g === 'ready' ? 'ממתין לאישור' : 'עוד לא'}</span></td><td>${fmt(cur.approved_at)}</td><td></td><td></td><td></td><td>${esc(cur.approved_by || '')} ${can ? '<button class="btn small" data-act="unapprove">ביטול אישור</button>' : ''}</td><td>${filesOf(s.id, true)}</td></tr>`;
         continue;
       }
       const status = cur.status || 'todo';
       const el = elapsed(cur, S.holidays, S.today);
       const z = el == null ? 'todo' : zone(s, el);
       html += `<tr><td>${esc(s.name)}</td><td>${esc(s.body)}</td><td><span class="badge ${status === 'todo' ? 'todo' : s.side === 'cust' ? 'cust' : z}">${lab[status]}</span></td>
-        <td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${el ?? ''}</td><td>${plan(s)}</td><td>${status === 'done' ? '' : esc(ballOf(s))}</td><td>${esc(cur.updated_by || '')}</td></tr>`;
+        <td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${el ?? ''}</td><td>${plan(s)}</td><td>${status === 'done' ? '' : esc(ballOf(s))}</td><td>${esc(cur.updated_by || '')}</td><td>${filesOf(s.id, true)}</td></tr>`;
     }
   });
-  html += '</tbody></table></div><h2>משימות מקבילות, לא חוסמות את הנתיב</h2><div class="tablewrap"><table><thead><tr><th>משימה</th><th>גוף</th><th>סטטוס</th><th>תאריכים</th><th></th></tr></thead><tbody>';
+  html += '</tbody></table></div><h2>משימות מקבילות, לא חוסמות את הנתיב</h2><div class="tablewrap"><table><thead><tr><th>משימה</th><th>גוף</th><th>סטטוס</th><th>תאריכים</th><th></th><th>קבצים</th></tr></thead><tbody>';
   for (const s of PAR) {
     const cur = st()[s.id] || {};
     const status = cur.status || 'todo';
     const edit = canEdit(S.user, s, cur);
     const btn = status === 'todo' ? ['start', 'התחלה'] : status === 'doing' ? ['finish', 'סיום'] : ['reset', 'פתיחה מחדש'];
-    html += `<tr data-step="${s.id}"><td>${esc(s.name)} ${s.tag ? `<span class="badge ${s.required ? 'req' : 'flex'}">${s.tag}</span>` : ''}</td><td>${esc(s.body)}</td><td><span class="badge ${status === 'done' ? 'ok' : status === 'doing' ? 'buf' : 'todo'}">${lab[status]}</span></td><td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${edit ? `<button class="btn small" data-act="${btn[0]}">${btn[1]}</button>` : ''}</td></tr>`;
+    html += `<tr data-step="${s.id}"><td>${esc(s.name)} ${s.tag ? `<span class="badge ${s.required ? 'req' : 'flex'}">${s.tag}</span>` : ''}</td><td>${esc(s.body)}</td><td><span class="badge ${status === 'done' ? 'ok' : status === 'doing' ? 'buf' : 'todo'}">${lab[status]}</span></td><td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${edit ? `<button class="btn small" data-act="${btn[0]}">${btn[1]}</button>` : ''}</td><td>${filesOf(s.id, true)}</td></tr>`;
   }
-  return html + '</tbody></table></div>';
+  return html + `</tbody></table></div><h2>קבצים כלליים לפרויקט</h2>${filesOf('projlog') || '<p class="empty">אין קבצים.</p>'}`;
 }
 
 function viewLog() {
@@ -322,6 +329,7 @@ const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/
 app.addEventListener('click', (e) => {
   const t = e.target;
   if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
+  if (t.dataset.delfile) { if (confirm(`להסיר את הקובץ "${t.dataset.name}"?`)) act(() => call('DELETE', '/files/' + t.dataset.delfile), 'הקובץ הוסר'); return; }
   const mp = t.closest('[data-map]');
   if (mp) { document.getElementById('mapdetail').innerHTML = mapDetail(mp.dataset.map); return; }
   const box = t.closest('[data-step]');
@@ -355,6 +363,16 @@ app.addEventListener('click', (e) => {
 
 app.addEventListener('change', (e) => {
   const t = e.target;
+  if (t.dataset.upload) {
+    const f = t.files[0];
+    if (!f) return;
+    if (f.size > 10 * 1024 * 1024) return toast('הקובץ גדול מדי. הגודל המרבי הוא 10MB', true);
+    toast('מעלה את הקובץ...');
+    return act(async () => {
+      const r = await fetch(`/api/projects/${S.pid}/steps/${t.dataset.upload}/files`, { method: 'POST', headers: { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' }, body: f });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ההעלאה נכשלה');
+    }, 'הקובץ צורף');
+  }
   if (t.id === 'proj') { S.pid = t.value; localStorage.setItem('it.pid', S.pid); S.data = null; S.retro = null; if (S.tab === 'retro') S.tab = 'all'; return loadProject(); }
   const rr = t.closest('[data-r]');
   if (rr && t.dataset.f) { const r = S.retro[rr.dataset.r]; r[t.dataset.f] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.f === 'approved' && t.checked && !r.approved_at) r.approved_at = S.today; return render(); }

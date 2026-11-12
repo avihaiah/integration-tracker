@@ -9,6 +9,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, ref TEXT NOT NULL, d TEXT NOT NULL, t TEXT NOT NULL, kind TEXT, by TEXT, at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS log_project ON log (project_id, id)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  // קבצים מצורפים לשלבים. התוכן מפוצל לחלקים, כי שורה ב-D1 מוגבלת ל-2MB.
+  `CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, step_id TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, by TEXT, at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS file_chunks (file_id INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (file_id, seq))`,
+  `CREATE INDEX IF NOT EXISTS files_project ON files (project_id)`,
 ];
 
 let schemaReady = false;
@@ -169,6 +173,51 @@ async function stepAction(env, user, pid, sid, body) {
   return json({ ok: true });
 }
 
+// ---- קבצים מצורפים ----
+const FILE_MAX = 10 * 1024 * 1024, CHUNK = 1024 * 1024;
+const FILE_EXT = ['xlsx', 'xls', 'xlsm', 'csv', 'pdf', 'docx', 'doc', 'pptx', 'txt', 'png', 'jpg', 'jpeg', 'msg', 'eml', 'zip', 'json', 'xml'];
+
+async function uploadFile(request, env, user, pid, sid) {
+  if (user.role !== 'manager') return fail(403, 'רק מנהל האינטגרציה מצרף קבצים');
+  const d = def(sid);
+  if (!d && sid !== 'projlog') return fail(404, 'שלב לא קיים');
+  if (!(await env.DB.prepare('SELECT 1 FROM projects WHERE id = ?').bind(pid).first())) return fail(404, 'פרויקט לא קיים');
+  let name = '';
+  try { name = decodeURIComponent(request.headers.get('X-File-Name') || '').trim(); } catch {}
+  name = name.replace(/[\\/\u0000-\u001f"<>|:*?]/g, '_').slice(0, 150);
+  const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+  if (!name || !FILE_EXT.includes(ext)) return fail(400, 'סוג הקובץ לא נתמך. אפשר לצרף: ' + FILE_EXT.join(', '));
+  const buf = await request.arrayBuffer();
+  if (!buf.byteLength) return fail(400, 'הקובץ ריק');
+  if (buf.byteLength > FILE_MAX) return fail(413, 'הקובץ גדול מדי. הגודל המרבי הוא 10MB');
+  const ins = await env.DB.prepare('INSERT INTO files (project_id, step_id, name, size, by, at) VALUES (?,?,?,?,?,?)')
+    .bind(pid, sid, name, buf.byteLength, who(user), new Date().toISOString()).run();
+  const id = ins.meta.last_row_id;
+  try {
+    for (let i = 0, seq = 0; i < buf.byteLength; i += CHUNK, seq++) {
+      await env.DB.prepare('INSERT INTO file_chunks (file_id, seq, data) VALUES (?,?,?)').bind(id, seq, buf.slice(i, i + CHUNK)).run();
+    }
+  } catch (e) {
+    await env.DB.batch([env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ?').bind(id), env.DB.prepare('DELETE FROM files WHERE id = ?').bind(id)]);
+    throw e;
+  }
+  await logStmt(env.DB, pid, sid, `צורף קובץ: ${name}`, 'file', user).run();
+  return json({ id, name });
+}
+
+async function downloadFile(env, id) {
+  const f = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(id).first();
+  if (!f) return fail(404, 'הקובץ לא נמצא');
+  const { results } = await env.DB.prepare('SELECT data FROM file_chunks WHERE file_id = ? ORDER BY seq').bind(id).all();
+  const out = new Uint8Array(f.size);
+  let off = 0;
+  for (const r of results) { const part = new Uint8Array(r.data); out.set(part, off); off += part.length; }
+  return new Response(out, { headers: {
+    'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store',
+    'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+  } });
+}
+
 // ---- הזנה בדיעבד: עדכון של כמה שלבים יחד, עם בדיקת עקביות על התוצאה כולה ----
 async function retro(env, user, pid, body) {
   const project = await env.DB.prepare('SELECT * FROM projects WHERE id = ?').bind(pid).first();
@@ -232,8 +281,21 @@ async function api(request, env, url) {
   if (path === '/me' && m === 'GET') return json({ email, user });
   if (!user) return fail(403, 'הכתובת שלך לא רשומה במערכת. פנה למנהל האינטגרציה');
   const manager = user.role === 'manager';
-  const body = m === 'GET' || m === 'DELETE' ? {} : await request.json().catch(() => ({}));
   let r;
+  // קבצים: גוף הבקשה הוא הקובץ עצמו, ולכן מטופל לפני קריאת JSON.
+  if ((r = path.match(/^\/projects\/([\w-]+)\/steps\/(\w+)\/files$/)) && m === 'POST') return uploadFile(request, env, user, r[1], r[2]);
+  if ((r = path.match(/^\/files\/(\d+)$/))) {
+    if (m === 'GET') return downloadFile(env, Number(r[1]));
+    if (m === 'DELETE') {
+      if (!manager) return fail(403, 'רק מנהל האינטגרציה מוחק קבצים');
+      const f = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(Number(r[1])).first();
+      if (!f) return fail(404, 'הקובץ לא נמצא');
+      await env.DB.batch([env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ?').bind(f.id), env.DB.prepare('DELETE FROM files WHERE id = ?').bind(f.id),
+        logStmt(env.DB, f.project_id, f.step_id, `הוסר קובץ: ${f.name}`, 'file', user)]);
+      return json({ ok: true });
+    }
+  }
+  const body = m === 'GET' || m === 'DELETE' ? {} : await request.json().catch(() => ({}));
 
   if (path === '/bootstrap' && m === 'GET') {
     const projects = (await env.DB.prepare('SELECT * FROM projects ORDER BY created_at DESC').all()).results;
@@ -260,11 +322,15 @@ async function api(request, env, url) {
       const project = await env.DB.prepare('SELECT * FROM projects WHERE id = ?').bind(pid).first();
       if (!project) return fail(404, 'פרויקט לא קיים');
       const log = (await env.DB.prepare('SELECT * FROM log WHERE project_id = ? ORDER BY id DESC LIMIT 500').bind(pid).all()).results;
-      return json({ project, steps: await loadSteps(env.DB, pid), log, holidays: await holidays(env.DB), today: todayIL() });
+      const files = (await env.DB.prepare('SELECT id, step_id, name, size, by, at FROM files WHERE project_id = ? ORDER BY id').bind(pid).all()).results;
+      return json({ project, files, steps: await loadSteps(env.DB, pid), log, holidays: await holidays(env.DB), today: todayIL() });
     }
     if (m === 'DELETE') {
       if (!manager) return fail(403, 'רק מנהל האינטגרציה מוחק פרויקט');
-      await env.DB.batch(['projects WHERE id', 'steps WHERE project_id', 'log WHERE project_id'].map((w) => env.DB.prepare(`DELETE FROM ${w} = ?`).bind(pid)));
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM file_chunks WHERE file_id IN (SELECT id FROM files WHERE project_id = ?)').bind(pid),
+        ...['files WHERE project_id', 'projects WHERE id', 'steps WHERE project_id', 'log WHERE project_id'].map((w) => env.DB.prepare(`DELETE FROM ${w} = ?`).bind(pid)),
+      ]);
       return json({ ok: true });
     }
   }

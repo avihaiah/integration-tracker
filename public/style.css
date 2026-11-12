@@ -83,3 +83,9 @@ td .files { margin: 0; }
 .attach { cursor: pointer; }
 .file.wait { background: var(--buf-bg); } .file.reply { background: var(--ok-bg); }
 .file .attach { padding: 0 .5rem; font-size: .8rem; } a.btn { text-decoration: none; display: inline-block; } a.doc { color: var(--ink); font-weight: 600; }
+#tour { position: fixed; inset: 0; z-index: 50; }
+.tour-hole { position: fixed; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(32,30,29,.55); transition: all .2s; pointer-events: none; }
+.tour-card { position: fixed; background: var(--card); border-radius: 16px; box-shadow: 0 12px 34px rgba(45,43,43,.3); padding: 1.1rem 1.25rem; max-width: calc(100vw - 24px); }
+.tour-card h3 { margin: .1rem 0 .4rem; font-size: 1.15rem; } .tour-card p { margin: 0 0 1rem; }
+.tour-n { font-size: .82rem; color: var(--mute); }
+.undo { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: .4rem .9rem; margin-bottom: 1rem; font-size: .92rem; color: var(--mute); justify-content: space-between; }

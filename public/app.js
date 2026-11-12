@@ -28,6 +28,7 @@ async function boot() {
     Object.assign(S, { library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
     if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
     if (S.pid) await loadProject(); else render();
+    tourAuto();
   } catch (e) {
     if (e.status === 403) {
       const me = await call('GET', '/me').catch(() => ({}));
@@ -61,14 +62,81 @@ function render() {
     <img class="logo" src="/logo.png" alt="דואר ישראל"><h1>מעקב אינטגרציה</h1>
     ${S.projects.length ? `<select id="proj" aria-label="בחירת פרויקט">${S.projects.map((x) => `<option value="${x.id}" ${x.id === S.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
     <span class="spacer"></span>
+    <button class="btn small" id="openguide">מדריך</button>
     <span class="chip">${esc(S.user.name || S.user.email)} · ${esc(S.user.body)} · ${ROLES[S.user.role]}</span>
   </header>
   <main class="${S.tab === 'map' ? 'wide' : ''}">
     ${p ? statusBar(p) : ''}
+    ${S.data?.undo ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join('')}</div>
     ${S.tab === 'mgmt' ? viewMgmt() : S.tab === 'docs' ? viewDocs() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
   </main>`;
+  tourPos();
 }
+
+// ---- מדריך למשתמש חדש: עובר על המערכת שלב אחרי שלב. מוצג בכל כניסה עד שלוחצים "דלג על המדריך". ----
+const T = { i: -1, shown: false };
+function tourSteps() {
+  const r = S.user.role, body = esc(S.user.body);
+  const now = r === 'viewer' ? 'כאן רואים מה פתוח עכשיו בפרויקט ואצל מי. בתפקיד צפייה אין לחצני עדכון.'
+    : r === 'manager' ? 'כאן מתחילים. מופיעים רק השלבים שאפשר לפעול בהם עכשיו, של כל הגופים. לוחצים "התחלת השלב היום" כשהעבודה מתחילה ו"סיום השלב היום" כשהיא נגמרת. את שלבי הלקוח מעדכנים כאן בשמו.'
+    : `כאן מתחילים. מופיעים רק השלבים שאפשר לפעול בהם עכשיו. בשלב של ${body} לוחצים "התחלת השלב היום" כשמתחילים לעבוד, ו"סיום השלב היום" כשמסיימים. זה כל מה שצריך כדי שכולם יידעו איפה הדברים עומדים.`;
+  return [
+    { title: 'ברוכים הבאים למעקב האינטגרציה', text: `המערכת מראה איפה כל אינטגרציה של לקוח עומדת, מה כבר נעשה, מה הצעד הבא ואצל מי הוא. נכנסת בתור ${ROLES[r]}, מטעם ${body}. המדריך לוקח כדקה.` },
+    { tab: 'now', sel: '.statusbar', title: 'תמונת המצב', text: 'ארבעה נתונים שתמיד מופיעים למעלה: באיזה שלב הפרויקט, אצל מי הכדור, מתי צפויה הסגירה, וכמה מהמרווח שלנו כבר נוצל.' },
+    { tab: 'now', sel: '[data-tab=now]', title: 'מה עושים עכשיו', text: now },
+    { tab: 'now', sel: '[data-tab=now]', title: 'הכדור', text: '"הכדור" הוא מי שצריך לעשות את הצעד הבא. כברירת מחדל הוא אצל הגוף שאחראי על השלב. אם ממתינים למישהו אחר, מעבירים אליו את הכדור דרך "עוד פעולות", וההעברה נרשמת ביומן.' },
+    { tab: 'map', sel: '[data-tab=map]', title: 'מפת הנתיב', text: 'כל הפרויקט בתמונה אחת: מסלול לכל גוף, ציר זמן, וקו מקווקו שמסמן את היום. ירוק הוא בזמן, כתום בתוך המרווח, אדום מעבר למקסימום. מעוין הוא שער: נקודת אישור שבלעדיה לא ממשיכים הלאה.' },
+    { tab: 'all', sel: '[data-tab=all]', title: 'כל השלבים', text: 'הרשימה המלאה, עם תאריכים, ימי עבודה וקבצים. כאן מורידים קובץ שצורף לשלב, ומחזירים קובץ שהתבקשת למלא.' },
+    { tab: 'log', sel: '[data-tab=log]', title: 'יומן', text: 'כל פעולה נרשמת כאן לבד, עם שם ותאריך. אפשר גם להוסיף הערה חופשית לכל שלב, למשל למה משהו מתעכב.' },
+    { tab: 'mgmt', sel: '[data-tab=mgmt]', title: 'מבט הנהלה', text: 'כל הפרויקטים בטבלה אחת, עם מצב לכל אחד: במסלול, לשים לב או בסיכון.' },
+    { tab: 'docs', sel: '[data-tab=docs]', title: 'מסמכים', text: 'נהלים, מסמכי API ותבניות שמשותפים לכל הפרויקטים.' },
+    ...(r === 'manager' ? [{ tab: 'admin', sel: '[data-tab=admin]', title: 'ניהול', text: 'פתיחת פרויקט חדש, הוספת משתמשים ושליחת הזמנות, וימי חג. הלשונית הזאת מופיעה רק למנהל האינטגרציה.' }] : []),
+    { title: 'זהו, אפשר להתחיל', text: 'המדריך יופיע שוב בכניסה הבאה, עד שתלחצו "דלג על המדריך". אחרי זה אפשר לפתוח אותו בכל רגע בלחצן "מדריך" למעלה.' },
+  ];
+}
+function tourShow(i) {
+  const steps = tourSteps();
+  T.i = Math.max(0, Math.min(i, steps.length - 1));
+  const st0 = steps[T.i];
+  if (st0.tab && S.tab !== st0.tab) { S.tab = st0.tab; render(); }
+  let el = document.getElementById('tour');
+  if (!el) { el = document.createElement('div'); el.id = 'tour'; document.body.appendChild(el); }
+  const last = T.i === steps.length - 1;
+  el.innerHTML = `<div class="tour-hole"></div><div class="tour-card" role="dialog" aria-modal="true" aria-label="מדריך למערכת">
+    <div class="tour-n">${T.i + 1} מתוך ${steps.length}</div><h3>${st0.title}</h3><p>${st0.text}</p>
+    <div class="row"><button class="btn primary" data-tour="${last ? 'close' : 'next'}">${last ? 'סיום' : 'הבא'}</button>${T.i ? '<button class="btn" data-tour="prev">הקודם</button>' : ''}<span style="flex:1"></span><button class="btn small" data-tour="skip">דלג על המדריך</button></div></div>`;
+  tourPos();
+  el.querySelector('.btn.primary').focus();
+}
+function tourPos() {
+  const el = document.getElementById('tour');
+  if (!el || T.i < 0) return;
+  const sel = tourSteps()[T.i].sel, target = sel && document.querySelector(sel), hole = el.querySelector('.tour-hole'), card = el.querySelector('.tour-card');
+  if (!target) { hole.style.cssText = 'left:50%;top:50%;width:0;height:0'; card.style.cssText = 'left:50%;top:50%;transform:translate(-50%,-50%)'; return; }
+  target.scrollIntoView({ block: 'nearest' });
+  const r = target.getBoundingClientRect(), pad = 6;
+  hole.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px`;
+  const w = Math.min(420, innerWidth - 24), left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+  const below = r.bottom + 14, top = below + 230 > innerHeight ? Math.max(12, r.top - 244) : below;
+  card.style.cssText = `left:${left}px;top:${top}px;width:${w}px`;
+}
+function tourClose() { document.getElementById('tour')?.remove(); T.i = -1; }
+document.addEventListener('click', (e) => {
+  const a = e.target.dataset?.tour;
+  if (!a) return;
+  if (a === 'next') return tourShow(T.i + 1);
+  if (a === 'prev') return tourShow(T.i - 1);
+  if (a === 'skip') { call('POST', '/me/guide', { done: true }).then(() => { S.user.guide_done = 1; toast('המדריך לא יוצג שוב. אפשר לפתוח אותו בלחצן "מדריך"'); }).catch((err) => toast(err.message, true)); }
+  tourClose();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && T.i >= 0) tourClose(); });
+addEventListener('resize', tourPos);
+function tourAuto() {
+  if (T.shown || S.user.guide_done) return;
+  T.shown = true; tourShow(0);
+}
+
 
 function statusBar(p) {
   const sum = summary(p, st(), S.holidays, S.today);
@@ -387,6 +455,8 @@ app.addEventListener('click', (e) => {
   }
   if (t.dataset.dismiss) { S.dismissed.push(S.pid + ':' + t.dataset.dismiss); localStorage.setItem('it.dismiss', JSON.stringify(S.dismissed.slice(-200))); return render(); }
   if (t.dataset.open) { e.preventDefault(); S.pid = t.dataset.open; localStorage.setItem('it.pid', S.pid); S.tab = 'now'; S.data = null; S.retro = null; return loadProject(); }
+  if (t.id === 'openguide') return tourShow(0);
+  if (t.id === 'undo') return act(() => call('POST', `/projects/${S.pid}/undo`, {}), 'הפעולה בוטלה');
   if (t.id === 'openretro') { S.retro = null; S.tab = 'retro'; return render(); }
   if (t.id === 'retrocancel') { S.retro = null; S.tab = 'all'; return render(); }
   if (t.id === 'retrofill') { S.retro = { ...S.retro, ...Object.fromEntries(Object.entries(autofill(S.data.project, S.retro, S.holidays)).map(([k, v]) => [k, { ...S.retro[k], ...v }])) }; for (const k in S.retro) for (const f of ['start', 'end', 'approved_at']) if (S.retro[k][f] > S.today) S.retro[k][f] = S.today; return render(); }
@@ -439,7 +509,7 @@ app.addEventListener('keydown', (e) => {
 // רענון שקט כל חצי דקה, רק כשלא מקלידים.
 setInterval(() => {
   const a = document.activeElement;
-  if (S.pid && document.visibilityState === 'visible' && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]') && S.tab !== 'retro') loadProject(true);
+  if (S.pid && document.visibilityState === 'visible' && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]') && S.tab !== 'retro' && T.i < 0) loadProject(true);
 }, 30000);
 
 boot();

@@ -16,6 +16,8 @@ const SCHEMA = [
   // היסטוריה לביטול פעולה: המצב של השלב לפני כל שינוי. grp מקבץ שינויים שנעשו יחד (הזנה בדיעבד).
   `CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, step_id TEXT NOT NULL, grp TEXT NOT NULL, prev TEXT, after_at TEXT NOT NULL, label TEXT, email TEXT NOT NULL, undone INTEGER DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS history_user ON history (project_id, email, id)`,
+  // תבנית מייל מוכנה לשלב: נושא, נוסח, וקבצים מספריית המסמכים.
+  `CREATE TABLE IF NOT EXISTS templates (step_id TEXT PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL, file_ids TEXT NOT NULL, by TEXT, at TEXT NOT NULL)`,
 ];
 
 let schemaReady = false;
@@ -375,7 +377,8 @@ async function api(request, env, url) {
     const allSteps = (await env.DB.prepare('SELECT * FROM steps').all()).results;
     const users = manager ? (await env.DB.prepare('SELECT * FROM users ORDER BY body, email').all()).results : [];
     const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
-    return json({ user, projects, allSteps, users, library, holidays: await holidays(env.DB), today: todayIL() });
+    const templates = (await env.DB.prepare('SELECT * FROM templates').all()).results.map((t) => ({ ...t, file_ids: JSON.parse(t.file_ids) }));
+    return json({ user, projects, allSteps, users, library, templates, holidays: await holidays(env.DB), today: todayIL() });
   }
 
   if (path === '/projects' && m === 'POST') {
@@ -427,6 +430,21 @@ async function api(request, env, url) {
   if ((r = path.match(/^\/projects\/([\w-]+)\/undo$/)) && m === 'POST') {
     if (user.role === 'viewer') return fail(403, 'אין הרשאת כתיבה');
     return undo(env, user, r[1]);
+  }
+
+  if ((r = path.match(/^\/templates\/(\w+)$/))) {
+    if (!manager) return fail(403, 'רק מנהל האינטגרציה עורך תבניות מייל');
+    if (!def(r[1])) return fail(404, 'שלב לא קיים');
+    if (m === 'DELETE') { await env.DB.prepare('DELETE FROM templates WHERE step_id = ?').bind(r[1]).run(); return json({ ok: true }); }
+    if (m === 'PUT') {
+      const subject = String(body.subject || '').trim(), text = String(body.body || '').trim();
+      const ids = [...new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(Number).filter(Number.isInteger))].slice(0, 10);
+      if (!subject || subject.length > 200 || !text || text.length > 8000) return fail(400, 'חסר נושא או נוסח, או שהם ארוכים מדי');
+      await env.DB.prepare(`INSERT INTO templates (step_id, subject, body, file_ids, by, at) VALUES (?,?,?,?,?,?)
+        ON CONFLICT (step_id) DO UPDATE SET subject = excluded.subject, body = excluded.body, file_ids = excluded.file_ids, by = excluded.by, at = excluded.at`)
+        .bind(r[1], subject, text, JSON.stringify(ids), who(user), new Date().toISOString()).run();
+      return json({ ok: true });
+    }
   }
 
   if (path === '/holidays' && m === 'PUT') {

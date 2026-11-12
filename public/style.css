@@ -89,3 +89,36 @@ td .files { margin: 0; }
 .tour-card h3 { margin: .1rem 0 .4rem; font-size: 1.15rem; } .tour-card p { margin: 0 0 1rem; }
 .tour-n { font-size: .82rem; color: var(--mute); }
 .undo { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: .4rem .9rem; margin-bottom: 1rem; font-size: .92rem; color: var(--mute); justify-content: space-between; }
+.tabbadge { background: var(--brand); color: #fff; border-radius: 999px; font-size: .78rem; padding: 0 .45rem; margin-inline-start: .4rem; }
+.minebox { border-radius: 18px; padding: 1rem; margin: 1rem 0; background: var(--card); box-shadow: var(--shadow-up); border: 2px solid var(--line); }
+.minebox.warm { border-color: var(--buf); } .minebox.hot { border-color: var(--over); background: #fff7f5; }
+.minehead { display: flex; gap: .9rem; align-items: center; margin-bottom: .5rem; }
+.minehead b { font-size: 1.15rem; }
+.minehead .count { font-size: 2rem; font-weight: 800; min-width: 3rem; height: 3rem; border-radius: 14px; display: grid; place-items: center; background: var(--bg); }
+.minebox.warm .count { background: var(--buf-bg); color: var(--buf); } .minebox.hot .count { background: var(--over); color: #fff; }
+.minebox .card { box-shadow: none; border: 1px solid var(--line); border-inline-start-width: 5px; }
+h3.sub { font-size: .95rem; color: var(--mute); margin: 1rem 0 .4rem; font-weight: 600; }
+h2.others { margin-top: 2rem; color: var(--mute); }
+.card.urgent { border-inline-start-color: var(--over) !important; background: #fff7f5; }
+.urg { display: inline-flex; align-items: center; gap: .4rem; border-radius: 999px; padding: .1rem .7rem; font-size: .86rem; font-weight: 700; margin-bottom: .5rem; background: var(--bg); color: var(--mute); }
+.urg.l1 { background: var(--buf-bg); color: var(--buf); } .urg.l2 { background: var(--over); color: #fff; }
+.urg .dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .urg .dot { animation: none; } }
+.fblock { margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .7rem; display: grid; gap: .8rem; }
+.fhead { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; margin-bottom: .4rem; }
+.fhead .attach { margin-inline-start: auto; }
+.frow { display: flex; gap: .8rem; align-items: center; border-radius: 12px; padding: .5rem .8rem; margin-bottom: .35rem; background: var(--bg); }
+.frow.wait { background: var(--buf-bg); } .frow.done { background: var(--ok-bg); }
+.frow .fmain { flex: 1; min-width: 0; } .frow a { color: var(--ink); font-weight: 600; }
+.fstate { font-weight: 800; font-size: .85rem; white-space: nowrap; min-width: 6.5rem; }
+.frow.wait .fstate { color: var(--buf); } .frow.done .fstate { color: var(--ok); }
+.genfiles { margin-top: 1.5rem; }
+.mailtpl { margin: 0 0 .7rem; background: var(--cust-bg); border-radius: 12px; padding: .5rem .8rem; }
+.mailtpl summary { cursor: pointer; font-weight: 700; color: var(--cust); }
+.mailprev { background: #fff; border-radius: 10px; padding: .6rem .8rem; margin: .5rem 0; }
+.mailprev pre { white-space: pre-wrap; font: inherit; margin: .4rem 0; }
+.tplform { display: grid; gap: .6rem; max-width: 640px; margin: .75rem 0; }
+.tplform label { display: flex; flex-direction: column; font-size: .85rem; color: var(--mute); gap: .15rem; }
+.tplform textarea { width: 100%; }
+.frow .x, .genfiles .x { border: 0; background: none; cursor: pointer; color: var(--mute); font-size: 1rem; padding: 0 .2rem; }

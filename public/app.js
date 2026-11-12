@@ -2,7 +2,7 @@ import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shar
 import { summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
 import { mapSvg, MAP_LEGEND } from '/map.js';
 
-const S = { library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
+const S = { templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d) => (d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '');
@@ -25,7 +25,7 @@ async function call(method, path, body) {
 async function boot() {
   try {
     const b = await call('GET', '/bootstrap');
-    Object.assign(S, { library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
+    Object.assign(S, { templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
     if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
     if (S.pid) await loadProject(); else render();
     tourAuto();
@@ -50,6 +50,12 @@ const st = () => S.data?.steps || {};
 const ballOf = (s) => st()[s.id]?.ball || s.body || 'מנהל האינטגרציה';
 const isMine = (s) => S.user.role === 'manager' ? (s.body === S.user.body || s.side === 'cust' || s.body === null) || ballOf(s) === S.user.body : s.body === S.user.body || ballOf(s) === S.user.body;
 
+function mineCount() {
+  if (!S.data || S.user.role === 'viewer' || st().g3?.approved_at) return 0;
+  const all = S.data.files || [];
+  const files = all.filter((f) => f.return_body && !all.some((x) => x.reply_to === f.id) && (S.user.role === 'manager' || f.return_body === S.user.body)).length;
+  return STEPS.filter((s) => isMine(s) && (s.side === 'gate' ? gateState(s, st()) === 'ready' : st()[s.id]?.status === 'doing' || canStart(s, st()))).length + files;
+}
 // ---- תצוגה ----
 function render() {
   const p = S.data?.project;
@@ -68,9 +74,10 @@ function render() {
   <main class="${S.tab === 'map' ? 'wide' : ''}">
     ${p ? statusBar(p) : ''}
     ${S.data?.undo ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
-    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}${k === 'now' && mineCount() ? `<span class="tabbadge">${mineCount()}</span>` : ''}</button>`).join('')}</div>
     ${S.tab === 'mgmt' ? viewMgmt() : S.tab === 'docs' ? viewDocs() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
   </main>`;
+  document.title = (mineCount() ? `(${mineCount()}) ` : '') + 'מעקב אינטגרציה';
   tourPos();
 }
 
@@ -162,10 +169,10 @@ function card(s) {
   const edit = canEdit(S.user, s, cur);
   const cust = s.side === 'cust';
   const info = status === 'doing' ? `התחיל ב־${fmt(cur.start)} · פתוח ${days(el)} · תכנון: ${plan(s)}${cur.exp ? ` · צפוי להתארך ל־${days(cur.exp)}` : ''}` : `תכנון: ${plan(s)}`;
-  return `<div class="card ${cust ? 'cust' : z}" data-step="${s.id}">
+  return `<div class="card ${cust ? 'cust' : z} ${urgency(s).level === 2 ? 'urgent' : ''}" data-step="${s.id}">
     <h3>${esc(s.name)}</h3>
     <div class="meta">${esc(s.body)}${cust ? ' (מעדכן: מנהל האינטגרציה)' : ''} · הכדור אצל ${esc(ballOf(s))} · ${info}</div>
-    ${custLine(s, cur, el)}${edit ? remindRow(s, cur, el) : ''}${filesOf(s.id)}
+    ${urgencyChip(s)}${custLine(s, cur, el)}${edit ? remindRow(s, cur, el) : ''}${mailBtn(s)}
     ${edit ? `<div class="row">
       <button class="btn primary" data-act="${status === 'doing' ? 'finish' : 'start'}">${status === 'doing' ? 'סיום השלב היום' : 'התחלת השלב היום'}</button>
       <label class="row">${status === 'doing' ? 'הסתיים' : 'התחיל'} בתאריך אחר: <input type="date" max="${S.today}" data-date="${status === 'doing' ? 'finish' : 'start'}"></label>
@@ -176,6 +183,7 @@ function card(s) {
       ${status === 'doing' ? `<div class="row">השלב יתארך, סך הכול ימי עבודה: <input type="number" min="1" max="120" style="width:5rem" value="${cur.exp || ''}" data-exp><button class="btn small" data-act="exp">עדכון</button></div>
       <div class="row"><button class="btn small" data-act="reset">החזרה ל"לא התחיל"</button></div>` : ''}
     </details>` : `<div class="meta">רק ${esc(cust ? 'מנהל האינטגרציה' : s.body)} מעדכן את השלב הזה.</div>`}
+    ${fileBlock(s.id)}
   </div>`;
 }
 
@@ -192,11 +200,32 @@ function fileChip(f, all) {
   return `<span class="file ${wait ? 'wait' : ''}">${fileLink(f)}${f.return_body ? ` <span class="badge ${wait ? 'buf' : 'ok'}">${wait ? 'ממתין להשלמה מ' + esc(f.return_body) : 'הוחזר'}</span>` : ''}${delBtn(f)}${f.return_body && canReturn(f) ? ' ' + upBtn(replies.length ? 'החזרת גרסה נוספת' : 'החזרת קובץ מלא', f.step_id, `data-reply="${f.id}"`) : ''}</span>`
     + replies.map((r) => `<span class="file reply">↩ ${fileLink(r)}${delBtn(r)}</span>`).join('');
 }
+const fillTarget = (sid) => { const d = def(sid); return d && d.side === 'us' ? d.body : 'צוות היבוא'; };
+// תצוגה מקוצרת לטבלת "כל השלבים".
 function filesOf(sid, compact) {
   const all = (S.data?.files || []).filter((f) => f.step_id === sid), mgr = S.user.role === 'manager';
   if (!all.length && !mgr) return '';
-  const d = def(sid), target = d && d.side === 'us' ? d.body : 'צוות היבוא';
-  return `<div class="files" data-files="${sid}">${all.filter((f) => !f.reply_to).map((f) => fileChip(f, all)).join('')}${mgr ? upBtn(compact ? 'צירוף' : 'צירוף קובץ', sid) + (sid === 'projlog' ? '' : upBtn(compact ? 'למילוי' : 'צירוף קובץ למילוי', sid, `data-return="${esc(target)}"`)) : ''}</div>`;
+  return `<div class="files" data-files="${sid}">${all.filter((f) => !f.reply_to).map((f) => fileChip(f, all)).join('')}${mgr ? upBtn('צירוף', sid) + (sid === 'projlog' ? '' : upBtn('למילוי', sid, `data-return="${esc(fillTarget(sid))}"`)) : ''}</div>`;
+}
+const stamp = (f) => `${esc(f.by || '')}, ${fmt(f.at.slice(0, 10))}`;
+// תצוגה מלאה בכרטיס השלב: שני אזורים נפרדים. קבצים למילוי והחזרה (עם מצב ומי עדכן לאחרונה), ומסמכים מצורפים.
+function fileBlock(sid) {
+  const all = (S.data?.files || []).filter((f) => f.step_id === sid), mgr = S.user.role === 'manager';
+  const fill = all.filter((f) => f.return_body), docs = all.filter((f) => !f.return_body && !f.reply_to);
+  if (!all.length && !mgr) return '';
+  const fillRow = (f) => {
+    const replies = all.filter((x) => x.reply_to === f.id), last = replies[replies.length - 1];
+    return `<div class="frow ${last ? 'done' : 'wait'}">
+      <div class="fstate">${last ? 'הוחזר מלא' : 'ממתין למילוי'}</div>
+      <div class="fmain">${last
+        ? `<div><b>הגרסה העדכנית:</b> <a href="/api/files/${last.id}">${esc(last.name)}</a> <span class="when">${kb(last.size)}</span>${delBtn(last)}</div><div class="when">עודכן לאחרונה על ידי ${stamp(last)}${replies.length > 1 ? ` · ${replies.length} גרסאות הוחזרו` : ''}</div><div class="when">הקובץ המקורי: <a href="/api/files/${f.id}">${esc(f.name)}</a>, צורף על ידי ${stamp(f)}${delBtn(f)}</div>`
+        : `<div><a href="/api/files/${f.id}">${esc(f.name)}</a> <span class="when">${kb(f.size)}</span>${delBtn(f)}</div><div class="when">צורף על ידי ${stamp(f)} · עוד לא הוחזר · ממתין ל${esc(f.return_body)}</div>`}</div>
+      <div>${canReturn(f) ? upBtn(last ? 'החזרת גרסה מעודכנת' : 'החזרת הקובץ המלא', sid, `data-reply="${f.id}"`).replace('btn small', last ? 'btn small' : 'btn primary') : ''}</div></div>`;
+  };
+  return `<div class="fblock" data-files="${sid}">
+    ${fill.length || mgr ? `<div class="fsec"><div class="fhead"><b>קבצים למילוי והחזרה</b><span class="when">קובץ שמישהו צריך למלא ולהעלות בחזרה</span>${mgr ? upBtn('צירוף קובץ למילוי', sid, `data-return="${esc(fillTarget(sid))}"`) : ''}</div>${fill.map(fillRow).join('') || '<div class="when">אין קבצים למילוי בשלב הזה.</div>'}</div>` : ''}
+    ${docs.length || mgr ? `<div class="fsec"><div class="fhead"><b>מסמכים מצורפים</b><span class="when">לעיון בלבד, בלי החזרה</span>${mgr ? upBtn('צירוף מסמך', sid) : ''}</div>${docs.map((f) => `<div class="frow plain"><div class="fmain"><a href="/api/files/${f.id}">${esc(f.name)}</a> <span class="when">${kb(f.size)} · צורף על ידי ${stamp(f)}</span>${delBtn(f)}</div></div>`).join('') || '<div class="when">אין מסמכים מצורפים.</div>'}</div>` : ''}
+  </div>`;
 }
 // קבצים שממתינים להשלמה מהגוף של המשתמש (מנהל רואה את כולם).
 function pendingFiles() {
@@ -243,6 +272,56 @@ function riskBlock() {
   return `<h2>כדאי לשים לב</h2>${list.map((r) => `<div class="risk l${r.level}"><span>${esc(r.text)}</span><button class="btn small" data-dismiss="${esc(r.id)}">ראיתי</button></div>`).join('')}`;
 }
 
+// דחיפות: כמה זמן המשימה מחכה אצל הגוף. 0 רגיל, 1 לשים לב, 2 דחוף.
+function urgency(s) {
+  const cur = st()[s.id] || {}, status = cur.status || 'todo';
+  if (s.side === 'gate') {
+    const since = s.deps.map((d) => st()[d]?.end).filter(Boolean).sort().pop();
+    const w = since ? Math.max(0, workdays(since, S.today, S.holidays) - 1) : 0;
+    return { level: w >= 2 ? 2 : w >= 1 ? 1 : 0, text: w ? `ממתין לאישור כבר ${days(w)}` : 'מוכן לאישור מהיום' };
+  }
+  if (status === 'doing') {
+    const el = elapsed(cur, S.holidays, S.today), z = zone(s, el);
+    return { level: z === 'over' ? 2 : z === 'buf' ? 1 : 0, text: z === 'over' ? `חורג מהמקסימום: פתוח ${days(el)}` : z === 'buf' ? `עבר את התכנון: פתוח ${days(el)}` : '' };
+  }
+  const since = s.deps.map((d) => st()[d]?.end || st()[d]?.approved_at).filter(Boolean).sort().pop() || S.data.project.start;
+  const w = Math.max(0, workdays(since, S.today, S.holidays) - 1);
+  return { level: w >= 2 ? 2 : w >= 1 ? 1 : 0, text: w ? `מחכה להתחלה כבר ${days(w)}` : 'נפתח היום' };
+}
+function urgencyChip(s) {
+  const u = urgency(s);
+  if (!u.text) return '';
+  return `<div class="urg l${u.level}">${u.level === 2 ? '<span class="dot"></span>דחוף · ' : ''}${u.text}</div>`;
+}
+// ---- תבנית מייל מוכנה לשלב ----
+const tplOf = (sid) => S.templates.find((t) => t.step_id === sid);
+const tplFill = (t) => t.replaceAll('{פרויקט}', S.data?.project.name || '').replaceAll('{לקוח}', S.data?.project.name || '');
+function mailBtn(s) {
+  const t = tplOf(s.id);
+  if (!t || S.user.role === 'viewer') return '';
+  const files = t.file_ids.map((id) => S.library.find((f) => f.id === id)).filter(Boolean);
+  return `<details class="mailtpl"><summary>מייל מוכן לשלב הזה${files.length ? ` · ${files.length} קבצים` : ''}</summary>
+    <div class="mailprev"><div><b>נושא:</b> ${esc(tplFill(t.subject))}</div><pre>${esc(tplFill(t.body))}</pre>${files.length ? `<div class="when">קבצים מצורפים: ${files.map((f) => esc(f.name)).join(', ')}</div>` : ''}</div>
+    <div class="row">${files.length ? `<button class="btn primary" data-mail="eml" data-sid="${s.id}">הורדת טיוטת מייל עם הקבצים</button>` : ''}<button class="btn ${files.length ? '' : 'primary'}" data-mail="mailto" data-sid="${s.id}">פתיחה במייל${files.length ? ' בלי הקבצים' : ''}</button><button class="btn" data-mail="copy" data-sid="${s.id}">העתקת נוסח</button></div></details>`;
+}
+const b64 = (buf) => { let o = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) o += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(o).replace(/(.{76})/g, '$1\r\n'); };
+const b64u = (str) => b64(new TextEncoder().encode(str));
+// קובץ eml עם הכותרת X-Unsent נפתח באאוטלוק כטיוטה לעריכה, עם הנוסח והקבצים כבר בפנים.
+async function buildEml(t) {
+  const bd = 'it' + Math.random().toString(36).slice(2), files = t.file_ids.map((id) => S.library.find((f) => f.id === id)).filter(Boolean);
+  const html = `<html><body dir="rtl" style="font-family:Arial,sans-serif;font-size:11pt">${esc(tplFill(t.body)).replace(/\n/g, '<br>')}</body></html>`;
+  const parts = [`X-Unsent: 1\r\nSubject: =?UTF-8?B?${b64u(tplFill(t.subject)).replace(/\r\n/g, '')}?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${bd}"\r\n`,
+    `--${bd}\r\nContent-Type: text/html; charset="utf-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64u(html)}\r\n`];
+  for (const f of files) {
+    const r = await fetch('/api/files/' + f.id);
+    if (!r.ok) throw new Error('לא הצלחתי להוריד את ' + f.name);
+    const n = `=?UTF-8?B?${b64u(f.name).replace(/\r\n/g, '')}?=`;
+    parts.push(`--${bd}\r\nContent-Type: application/octet-stream; name="${n}"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${n}"\r\n\r\n${b64(await r.arrayBuffer())}\r\n`);
+  }
+  parts.push(`--${bd}--\r\n`);
+  return new Blob([parts.join('\r\n')], { type: 'message/rfc822' });
+}
+
 function gateCard(s) {
   const edit = canEdit(S.user, s, st()[s.id]);
   return `<div class="card gate" data-step="${s.id}"><h3>${esc(s.name)}</h3>
@@ -251,19 +330,23 @@ function gateCard(s) {
 }
 
 function viewNow() {
-  const f = (s) => !S.mine || isMine(s);
   const gates = STEPS.filter((s) => s.side === 'gate' && gateState(s, st()) === 'ready');
   const stuck = STEPS.filter((s) => s.side !== 'gate' && isStuck(s, st()[s.id], S.holidays, S.today));
   const doing = STEPS.filter((s) => st()[s.id]?.status === 'doing' && !stuck.includes(s));
   const next = STEPS.filter((s) => canStart(s, st()));
-  const hidden = [...gates, ...stuck, ...doing, ...next].filter((s) => !f(s)).length;
-  const sec = (title, list, fn) => (list.filter(f).length ? `<h2>${title} · ${list.filter(f).length}</h2>${list.filter(f).map(fn).join('')}` : '');
   const closed = !!st().g3?.approved_at;
-  const body = (closed ? '' : riskBlock()) + pendingFiles() + sec('צריך בדיקה', stuck, stuckCard) + sec('שערים שממתינים לאישור', gates, gateCard) + sec('בתהליך', doing, card) + sec('אפשר להתחיל', next, card);
-  return `<div class="row" style="margin-bottom:.75rem"><label class="row"><input type="checkbox" id="mine" ${S.mine ? 'checked' : ''}> רק מה שנוגע לגוף שלי (${esc(S.user.body)})</label></div>
-    ${S.user.role !== 'viewer' ? `<div class="note row"><input type="text" id="qnote" placeholder="הערה כללית ליומן הפרויקט"><button class="btn" id="qsave">שמירה</button></div>` : ''}
-    ${closed ? '<p class="empty">האינטגרציה נסגרה.</p>' : body || '<p class="empty">אין כרגע פעולות פתוחות.</p>'}
-    ${hidden ? `<p class="empty">יש עוד ${hidden} פעולות פתוחות של גופים אחרים.</p>` : ''}`;
+  const viewer = S.user.role === 'viewer';
+  const mineOf = (list) => (viewer ? [] : list.filter(isMine)), restOf = (list) => (viewer ? list : list.filter((s) => !isMine(s)));
+  const sec = (title, list, fn) => (list.length ? `<h3 class="sub">${title} · ${list.length}</h3>${list.map(fn).join('')}` : '');
+  const block = (pick) => sec('צריך בדיקה', pick(stuck), stuckCard) + sec('שערים שממתינים לאישור', pick(gates), gateCard) + sec('בתהליך', pick(doing), card) + sec('אפשר להתחיל', pick(next), card);
+  const mine = [...mineOf(stuck), ...mineOf(gates), ...mineOf(doing), ...mineOf(next)];
+  const urgent = mine.filter((s) => stuck.includes(s) || urgency(s).level === 2).length;
+  const pend = pendingFiles();
+  const mineHtml = block(mineOf), restHtml = block(restOf);
+  return `${viewer ? '' : `<div class="note row"><input type="text" id="qnote" placeholder="הערה כללית ליומן הפרויקט"><button class="btn" id="qsave">שמירה</button></div>`}
+    ${closed ? '<p class="empty">האינטגרציה נסגרה.</p>' : `${riskBlock()}
+    ${viewer ? '' : `<div class="minebox ${urgent ? 'hot' : mine.length || pend ? 'warm' : ''}"><div class="minehead"><span class="count">${mineCount()}</span><div><b>${mineCount() ? (mineCount() === 1 ? 'משימה אחת מחכה אצלך לטיפול' : 'משימות מחכות אצלך לטיפול') : 'אין משימות שמחכות אצלך'}</b><div class="when">${esc(S.user.body)}${urgent ? ` · דחופות: ${urgent}` : ''}</div></div></div>${pend}${mineHtml}</div>`}
+    ${restHtml ? `<h2 class="others">${viewer ? 'פתוח עכשיו בפרויקט' : 'אצל גופים אחרים'}</h2>${restHtml}` : viewer ? '<p class="empty">אין כרגע פעולות פתוחות.</p>' : ''}`}`;
 }
 
 function viewMap() {
@@ -307,7 +390,9 @@ function viewAll() {
     const btn = status === 'todo' ? ['start', 'התחלה'] : status === 'doing' ? ['finish', 'סיום'] : ['reset', 'פתיחה מחדש'];
     html += `<tr data-step="${s.id}"><td>${esc(s.name)} ${s.tag ? `<span class="badge ${s.required ? 'req' : 'flex'}">${s.tag}</span>` : ''}</td><td>${esc(s.body)}</td><td><span class="badge ${status === 'done' ? 'ok' : status === 'doing' ? 'buf' : 'todo'}">${lab[status]}</span></td><td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${edit ? `<button class="btn small" data-act="${btn[0]}">${btn[1]}</button>` : ''}</td><td>${filesOf(s.id, true)}</td></tr>`;
   }
-  return html + `</tbody></table></div><h2>קבצים כלליים לפרויקט</h2>${filesOf('projlog') || '<p class="empty">אין קבצים.</p>'}`;
+  const gen = (S.data?.files || []).filter((f) => f.step_id === 'projlog');
+  return html + `</tbody></table></div><div class="panel genfiles" data-files="projlog"><div class="fhead"><b>קבצים כלליים של הפרויקט</b><span class="when">מסמכים ששייכים לפרויקט כולו ולא לשלב מסוים, למשל חוזה או סיכום פגישה</span>${S.user.role === 'manager' ? upBtn('העלאת קובץ כללי', 'projlog').replace('btn small', 'btn primary') : ''}</div>
+    ${gen.map((f) => `<div class="frow plain"><div class="fmain"><a href="/api/files/${f.id}">${esc(f.name)}</a> <span class="when">${kb(f.size)} · הועלה על ידי ${stamp(f)}</span>${delBtn(f)}</div></div>`).join('') || '<div class="when">עוד לא הועלו קבצים כלליים.</div>'}</div>`;
 }
 
 function viewLog() {
@@ -413,6 +498,16 @@ function viewAdmin() {
       <label>תפקיד<select name="role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">הוספה או עדכון</button></form>
     <div class="tablewrap"><table><thead><tr><th>מייל</th><th>שם</th><th>גוף</th><th>תפקיד</th><th></th></tr></thead><tbody>
     ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}</td><td>${u.email === S.user.email ? '' : `<a class="btn small" data-invite="${esc(u.email)}" href="#">שליחת הזמנה במייל</a> <button class="btn small" data-copyinvite="${esc(u.email)}">העתקת נוסח</button> <button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>`}</td></tr>`).join('')}</tbody></table></div>
+    <h2>תבניות מייל לשלבים</h2>
+    <p class="empty" style="padding:0">מייל מוכן שמופיע בכרטיס השלב: נושא, נוסח, וקבצים מלשונית "מסמכים". אפשר לכתוב {פרויקט} בכל מקום שבו צריך להופיע שם הפרויקט.</p>
+    ${S.templates.length ? `<div class="tablewrap"><table><thead><tr><th>שלב</th><th>נושא</th><th>קבצים</th><th></th></tr></thead><tbody>${S.templates.map((t) => `<tr><td>${esc(def(t.step_id)?.name || t.step_id)}</td><td>${esc(t.subject)}</td><td>${t.file_ids.map((id) => esc(S.library.find((f) => f.id === id)?.name || 'קובץ שהוסר')).join(', ')}</td><td><button class="btn small" data-tpledit="${t.step_id}">עריכה</button> <button class="btn small" data-tpldel="${t.step_id}">מחיקה</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(() => { const cur = S.templates.find((t) => t.step_id === S.tplEdit) || { subject: '', body: '', file_ids: [] }; return `<form class="tplform" id="tplform">
+      <label>שלב<select name="step">${[...STEPS, ...PAR].map((x) => `<option value="${x.id}" ${x.id === S.tplEdit ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label>נושא המייל<input type="text" name="subject" required maxlength="200" value="${esc(cur.subject)}"></label>
+      <label>נוסח המייל<textarea name="body" rows="8" required maxlength="8000">${esc(cur.body)}</textarea></label>
+      <div class="when">קבצים לצרף, מתוך לשונית "מסמכים":</div>
+      <div class="row">${S.library.map((f) => `<label class="row"><input type="checkbox" name="fid" value="${f.id}" ${cur.file_ids.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') || '<span class="when">עוד אין מסמכים בספרייה. מעלים אותם קודם בלשונית "מסמכים".</span>'}</div>
+      <div class="row"><button class="btn primary">${S.tplEdit ? 'שמירת השינויים' : 'שמירת תבנית'}</button>${S.tplEdit ? '<button type="button" class="btn" data-tpledit="">ביטול עריכה</button>' : ''}</div></form>`; })()}
     <h2>ימי חג (משותף לכל הפרויקטים)</h2>
     <form class="inline" id="newhol"><label>תאריך<input type="date" name="d" required></label><button class="btn">הוספה</button></form>
     <div class="row">${S.holidays.map((d) => `<span class="chip">${fmt(d)} <button class="btn small" data-delhol="${d}" aria-label="הסרת ${fmt(d)}">הסרה</button></span>`).join('') || '<span class="empty">לא הוגדרו חגים.</span>'}</div>
@@ -428,6 +523,15 @@ const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/
 app.addEventListener('click', (e) => {
   const t = e.target;
   if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
+  if (t.dataset.mail) {
+    const tp = tplOf(t.dataset.sid);
+    if (t.dataset.mail === 'copy') return copy(tplFill(tp.body), 'הנוסח הועתק');
+    if (t.dataset.mail === 'mailto') { location.href = `mailto:?subject=${encodeURIComponent(tplFill(tp.subject))}&body=${encodeURIComponent(tplFill(tp.body))}`; return; }
+    toast('מכין את הטיוטה...');
+    return buildEml(tp).then((blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `טיוטה - ${tplFill(tp.subject).replace(/[\\/:*?"<>|]/g, ' ')}.eml`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('הטיוטה ירדה. פותחים אותה, מוסיפים נמען ושולחים'); }).catch((err) => toast(err.message, true));
+  }
+  if (t.dataset.tpledit !== undefined) { S.tplEdit = t.dataset.tpledit; return render(); }
+  if (t.dataset.tpldel && confirm('למחוק את תבנית המייל של השלב הזה?')) return act(() => call('DELETE', '/templates/' + t.dataset.tpldel), 'התבנית נמחקה');
   if (t.dataset.invite || t.dataset.copyinvite) {
     e.preventDefault();
     const u = S.users.find((x) => x.email === (t.dataset.invite || t.dataset.copyinvite)), m = inviteText(u);
@@ -497,6 +601,10 @@ app.addEventListener('submit', (e) => {
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === 'newproj') return act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; }, 'הפרויקט נפתח');
   if (e.target.id === 'newuser') return act(() => call('POST', '/users', f), 'המשתמש נשמר');
+  if (e.target.id === 'tplform') {
+    const ids = [...e.target.querySelectorAll('[name=fid]:checked')].map((x) => Number(x.value));
+    return act(async () => { await call('PUT', '/templates/' + f.step, { subject: f.subject, body: f.body, file_ids: ids }); S.tplEdit = ''; }, 'התבנית נשמרה');
+  }
   if (e.target.id === 'newhol') return act(() => call('PUT', '/holidays', { holidays: [...S.holidays, f.d] }), 'עודכן');
 });
 

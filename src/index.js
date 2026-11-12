@@ -438,8 +438,8 @@ async function api(request, env, url) {
     if (m === 'DELETE') { await env.DB.prepare('DELETE FROM templates WHERE step_id = ?').bind(r[1]).run(); return json({ ok: true }); }
     if (m === 'PUT') {
       const subject = String(body.subject || '').trim(), text = String(body.body || '').trim();
-      const ids = [...new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(Number).filter(Number.isInteger))].slice(0, 10);
-      if (!subject || subject.length > 200 || !text || text.length > 8000) return fail(400, 'חסר נושא או נוסח, או שהם ארוכים מדי');
+      const ids = [...new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(Number).filter(Number.isInteger))].slice(0, 30);
+      if (!subject || subject.length > 200 || !text || text.length > 20000) return fail(400, 'חסר נושא או נוסח, או שהם ארוכים מדי');
       await env.DB.prepare(`INSERT INTO templates (step_id, subject, body, file_ids, by, at) VALUES (?,?,?,?,?,?)
         ON CONFLICT (step_id) DO UPDATE SET subject = excluded.subject, body = excluded.body, file_ids = excluded.file_ids, by = excluded.by, at = excluded.at`)
         .bind(r[1], subject, text, JSON.stringify(ids), who(user), new Date().toISOString()).run();

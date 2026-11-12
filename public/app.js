@@ -237,7 +237,7 @@ function pendingFiles() {
 function viewDocs() {
   const mgr = S.user.role === 'manager';
   return `<h2>מסמכים כלליים</h2><p class="empty" style="padding:0 0 .5rem">נהלים, מסמכי API ותבניות שמשותפים לכל הפרויקטים.</p>
-    ${mgr ? `<div class="row" style="margin-bottom:.75rem">${upBtn('העלאת מסמך', 'library', 'data-lib="1"').replace('btn small', 'btn primary')}</div>` : ''}
+    ${mgr ? `<div class="row" style="margin-bottom:.75rem">${upBtn('העלאת מסמכים', 'library', 'data-lib="1" multiple').replace('btn small', 'btn primary')}</div>` : ''}
     ${S.library.length ? `<div class="tablewrap"><table><thead><tr><th>מסמך</th><th>גודל</th><th>הועלה על ידי</th><th>תאריך</th><th></th></tr></thead><tbody>${S.library.map((f) => `<tr><td><a class="doc" href="/api/files/${f.id}">${esc(f.name)}</a></td><td>${kb(f.size)}</td><td>${esc(f.by || '')}</td><td>${fmt(f.at.slice(0, 10))}</td><td>${mgr ? `<button class="btn small" data-delfile="${f.id}" data-name="${esc(f.name)}">הסרה</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">עוד לא הועלו מסמכים.</p>'}`;
 }
 // ---- הזמנת משתמש במייל ----
@@ -301,23 +301,37 @@ function mailBtn(s) {
   if (!t || S.user.role === 'viewer') return '';
   const files = t.file_ids.map((id) => S.library.find((f) => f.id === id)).filter(Boolean);
   return `<details class="mailtpl"><summary>מייל מוכן לשלב הזה${files.length ? ` · ${files.length} קבצים` : ''}</summary>
-    <div class="mailprev"><div><b>נושא:</b> ${esc(tplFill(t.subject))}</div><pre>${esc(tplFill(t.body))}</pre>${files.length ? `<div class="when">קבצים מצורפים: ${files.map((f) => esc(f.name)).join(', ')}</div>` : ''}</div>
+    <div class="mailprev"><div><b>נושא:</b> ${esc(tplFill(t.subject))}</div><pre dir="auto">${esc(tplFill(t.body))}</pre>${files.length ? `<div class="when">קבצים מצורפים: ${files.map((f) => esc(f.name)).join(', ')}</div>` : ''}</div>
     <div class="row">${files.length ? `<button class="btn primary" data-mail="eml" data-sid="${s.id}">הורדת טיוטת מייל עם הקבצים</button>` : ''}<button class="btn ${files.length ? '' : 'primary'}" data-mail="mailto" data-sid="${s.id}">פתיחה במייל${files.length ? ' בלי הקבצים' : ''}</button><button class="btn" data-mail="copy" data-sid="${s.id}">העתקת נוסח</button></div></details>`;
 }
 const b64 = (buf) => { let o = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) o += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(o).replace(/(.{76})/g, '$1\r\n'); };
 const b64u = (str) => b64(new TextEncoder().encode(str));
 // קובץ eml עם הכותרת X-Unsent נפתח באאוטלוק כטיוטה לעריכה, עם הנוסח והקבצים כבר בפנים.
+const IMG_TOKEN = /\{תמונה:([^}]+)\}/g;
+const plainBody = (t) => tplFill(t.body).replace(IMG_TOKEN, '');
 async function buildEml(t) {
-  const bd = 'it' + Math.random().toString(36).slice(2), files = t.file_ids.map((id) => S.library.find((f) => f.id === id)).filter(Boolean);
-  const html = `<html><body dir="rtl" style="font-family:Arial,sans-serif;font-size:11pt">${esc(tplFill(t.body)).replace(/\n/g, '<br>')}</body></html>`;
-  const parts = [`X-Unsent: 1\r\nSubject: =?UTF-8?B?${b64u(tplFill(t.subject)).replace(/\r\n/g, '')}?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${bd}"\r\n`,
-    `--${bd}\r\nContent-Type: text/html; charset="utf-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64u(html)}\r\n`];
-  for (const f of files) {
-    const r = await fetch('/api/files/' + f.id);
-    if (!r.ok) throw new Error('לא הצלחתי להוריד את ' + f.name);
-    const n = `=?UTF-8?B?${b64u(f.name).replace(/\r\n/g, '')}?=`;
-    parts.push(`--${bd}\r\nContent-Type: application/octet-stream; name="${n}"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${n}"\r\n\r\n${b64(await r.arrayBuffer())}\r\n`);
-  }
+  const bd = 'it' + Math.random().toString(36).slice(2), rel = bd + 'r';
+  const files = t.file_ids.map((id) => S.library.find((f) => f.id === id)).filter(Boolean);
+  const text = tplFill(t.body);
+  const rtl = (text.match(/[\u0590-\u05FF]/g) || []).length > (text.match(/[A-Za-z]/g) || []).length;
+  // תמונה בגוף המייל: {תמונה:שם קובץ מהספרייה}
+  const inline = [];
+  const lines = text.split('\n').map((ln, i, all) => {
+    const m = ln.trim().match(/^\{תמונה:([^}]+)\}$/);
+    if (m) { const f = S.library.find((x) => x.name === m[1].trim()); if (!f) return ''; inline.push(f); return `<img src="cid:img${inline.length}@it" style="max-width:520px">`; }
+    const head = /:\s*$/.test(ln) && ln.trim().length < 70 && (i === 0 || !all[i - 1].trim());
+    return head ? `<b><u>${esc(ln)}</u></b>` : esc(ln);
+  });
+  const html = `<html><body dir="${rtl ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${lines.join('<br>')}</body></html>`;
+  const enc = (str) => `=?UTF-8?B?${b64u(str).replace(/\r\n/g, '')}?=`;
+  const get = async (f) => { const r = await fetch('/api/files/' + f.id); if (!r.ok) throw new Error('לא הצלחתי להוריד את ' + f.name); return b64(await r.arrayBuffer()); };
+  const mime = (n) => ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' }[n.split('.').pop().toLowerCase()] || 'application/octet-stream');
+  const parts = [`X-Unsent: 1\r\nSubject: ${enc(tplFill(t.subject))}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${bd}"\r\n`,
+    `--${bd}\r\nContent-Type: multipart/related; boundary="${rel}"\r\n`,
+    `--${rel}\r\nContent-Type: text/html; charset="utf-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64u(html)}\r\n`];
+  for (let i = 0; i < inline.length; i++) parts.push(`--${rel}\r\nContent-Type: ${mime(inline[i].name)}; name="${enc(inline[i].name)}"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <img${i + 1}@it>\r\nContent-Disposition: inline; filename="${enc(inline[i].name)}"\r\n\r\n${await get(inline[i])}\r\n`);
+  parts.push(`--${rel}--\r\n`);
+  for (const f of files.filter((x) => !inline.includes(x))) parts.push(`--${bd}\r\nContent-Type: ${mime(f.name)}; name="${enc(f.name)}"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${enc(f.name)}"\r\n\r\n${await get(f)}\r\n`);
   parts.push(`--${bd}--\r\n`);
   return new Blob([parts.join('\r\n')], { type: 'message/rfc822' });
 }
@@ -504,7 +518,7 @@ function viewAdmin() {
     ${(() => { const cur = S.templates.find((t) => t.step_id === S.tplEdit) || { subject: '', body: '', file_ids: [] }; return `<form class="tplform" id="tplform">
       <label>שלב<select name="step">${[...STEPS, ...PAR].map((x) => `<option value="${x.id}" ${x.id === S.tplEdit ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <label>נושא המייל<input type="text" name="subject" required maxlength="200" value="${esc(cur.subject)}"></label>
-      <label>נוסח המייל<textarea name="body" rows="8" required maxlength="8000">${esc(cur.body)}</textarea></label>
+      <label>נוסח המייל<textarea name="body" rows="8" required maxlength="20000">${esc(cur.body)}</textarea></label>
       <div class="when">קבצים לצרף, מתוך לשונית "מסמכים":</div>
       <div class="row">${S.library.map((f) => `<label class="row"><input type="checkbox" name="fid" value="${f.id}" ${cur.file_ids.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') || '<span class="when">עוד אין מסמכים בספרייה. מעלים אותם קודם בלשונית "מסמכים".</span>'}</div>
       <div class="row"><button class="btn primary">${S.tplEdit ? 'שמירת השינויים' : 'שמירת תבנית'}</button>${S.tplEdit ? '<button type="button" class="btn" data-tpledit="">ביטול עריכה</button>' : ''}</div></form>`; })()}
@@ -525,8 +539,8 @@ app.addEventListener('click', (e) => {
   if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
   if (t.dataset.mail) {
     const tp = tplOf(t.dataset.sid);
-    if (t.dataset.mail === 'copy') return copy(tplFill(tp.body), 'הנוסח הועתק');
-    if (t.dataset.mail === 'mailto') { location.href = `mailto:?subject=${encodeURIComponent(tplFill(tp.subject))}&body=${encodeURIComponent(tplFill(tp.body))}`; return; }
+    if (t.dataset.mail === 'copy') return copy(plainBody(tp), 'הנוסח הועתק');
+    if (t.dataset.mail === 'mailto') { location.href = `mailto:?subject=${encodeURIComponent(tplFill(tp.subject))}&body=${encodeURIComponent(plainBody(tp).slice(0, 1800))}`; return; }
     toast('מכין את הטיוטה...');
     return buildEml(tp).then((blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `טיוטה - ${tplFill(tp.subject).replace(/[\\/:*?"<>|]/g, ' ')}.eml`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('הטיוטה ירדה. פותחים אותה, מוסיפים נמען ושולחים'); }).catch((err) => toast(err.message, true));
   }
@@ -576,17 +590,20 @@ app.addEventListener('click', (e) => {
 app.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.upload) {
-    const f = t.files[0];
-    if (!f) return;
-    if (f.size > 10 * 1024 * 1024) return toast('הקובץ גדול מדי. הגודל המרבי הוא 10MB', true);
-    toast('מעלה את הקובץ...');
+    const list = [...t.files];
+    if (!list.length) return;
+    const big = list.find((f) => f.size > 10 * 1024 * 1024);
+    if (big) return toast(`"${big.name}" גדול מדי. הגודל המרבי הוא 10MB`, true);
+    toast(list.length > 1 ? `מעלה ${list.length} קבצים...` : 'מעלה את הקובץ...');
     return act(async () => {
-      const h = { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' };
-      if (t.dataset.reply) h['X-Reply-To'] = t.dataset.reply;
-      if (t.dataset.return) h['X-Return-Body'] = encodeURIComponent(t.dataset.return);
-      const r = await fetch(`/api/projects/${t.dataset.lib ? '_library' : S.pid}/steps/${t.dataset.upload}/files`, { method: 'POST', headers: h, body: f });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ההעלאה נכשלה');
-    }, t.dataset.reply ? 'הקובץ הוחזר' : 'הקובץ צורף');
+      for (const f of list) {
+        const h = { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' };
+        if (t.dataset.reply) h['X-Reply-To'] = t.dataset.reply;
+        if (t.dataset.return) h['X-Return-Body'] = encodeURIComponent(t.dataset.return);
+        const r = await fetch(`/api/projects/${t.dataset.lib ? '_library' : S.pid}/steps/${t.dataset.upload}/files`, { method: 'POST', headers: h, body: f });
+        if (!r.ok) throw new Error(`${f.name}: ` + ((await r.json().catch(() => ({}))).error || 'ההעלאה נכשלה'));
+      }
+    }, t.dataset.reply ? 'הקובץ הוחזר' : list.length > 1 ? `${list.length} קבצים הועלו` : 'הקובץ צורף');
   }
   if (t.id === 'proj') { S.pid = t.value; localStorage.setItem('it.pid', S.pid); S.data = null; S.retro = null; if (S.tab === 'retro') S.tab = 'all'; return loadProject(); }
   const rr = t.closest('[data-r]');

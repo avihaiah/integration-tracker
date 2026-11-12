@@ -20,7 +20,9 @@ async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
   // הוספת עמודות לגרסאות קודמות של המסד. שגיאת "עמודה קיימת" צפויה ומותרת.
-  try { await db.prepare('ALTER TABLE steps ADD COLUMN still_at TEXT').run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
+  for (const q of ['ALTER TABLE steps ADD COLUMN still_at TEXT', 'ALTER TABLE files ADD COLUMN return_body TEXT', 'ALTER TABLE files ADD COLUMN reply_to INTEGER']) {
+    try { await db.prepare(q).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
+  }
   schemaReady = true;
 }
 
@@ -177,11 +179,27 @@ async function stepAction(env, user, pid, sid, body) {
 const FILE_MAX = 10 * 1024 * 1024, CHUNK = 1024 * 1024;
 const FILE_EXT = ['xlsx', 'xls', 'xlsm', 'csv', 'pdf', 'docx', 'doc', 'pptx', 'txt', 'png', 'jpg', 'jpeg', 'msg', 'eml', 'zip', 'json', 'xml'];
 
+const LIB = '_library'; // ספריית המסמכים הכללית, לא שייכת לפרויקט
+
+// שלושה סוגי העלאה: קובץ רגיל (מנהל), קובץ למילוי (מנהל, עם גוף שצריך להחזיר), והחזרת קובץ מלא (הגוף שהתבקש, או מנהל).
 async function uploadFile(request, env, user, pid, sid) {
-  if (user.role !== 'manager') return fail(403, 'רק מנהל האינטגרציה מצרף קבצים');
+  const lib = pid === LIB;
   const d = def(sid);
-  if (!d && sid !== 'projlog') return fail(404, 'שלב לא קיים');
-  if (!(await env.DB.prepare('SELECT 1 FROM projects WHERE id = ?').bind(pid).first())) return fail(404, 'פרויקט לא קיים');
+  if (lib ? sid !== 'library' : !d && sid !== 'projlog') return fail(404, 'שלב לא קיים');
+  if (!lib && !(await env.DB.prepare('SELECT 1 FROM projects WHERE id = ?').bind(pid).first())) return fail(404, 'פרויקט לא קיים');
+  const replyTo = Number(request.headers.get('X-Reply-To')) || null;
+  let returnBody = null;
+  try { returnBody = decodeURIComponent(request.headers.get('X-Return-Body') || '') || null; } catch {}
+  let orig = null;
+  if (replyTo) {
+    orig = await env.DB.prepare('SELECT * FROM files WHERE id = ? AND project_id = ? AND step_id = ?').bind(replyTo, pid, sid).first();
+    if (!orig || !orig.return_body) return fail(400, 'הקובץ המקורי לא נמצא או לא ממתין להשלמה');
+    if (user.role !== 'manager' && !(user.role === 'member' && user.body === orig.return_body)) return fail(403, `רק ${orig.return_body} או מנהל האינטגרציה מחזירים את הקובץ הזה`);
+    returnBody = null;
+  } else {
+    if (user.role !== 'manager') return fail(403, 'רק מנהל האינטגרציה מצרף קבצים');
+    if (returnBody && (lib || !BODIES.includes(returnBody))) return fail(400, 'גוף לא מוכר');
+  }
   let name = '';
   try { name = decodeURIComponent(request.headers.get('X-File-Name') || '').trim(); } catch {}
   name = name.replace(/[\\/\u0000-\u001f"<>|:*?]/g, '_').slice(0, 150);
@@ -190,8 +208,8 @@ async function uploadFile(request, env, user, pid, sid) {
   const buf = await request.arrayBuffer();
   if (!buf.byteLength) return fail(400, 'הקובץ ריק');
   if (buf.byteLength > FILE_MAX) return fail(413, 'הקובץ גדול מדי. הגודל המרבי הוא 10MB');
-  const ins = await env.DB.prepare('INSERT INTO files (project_id, step_id, name, size, by, at) VALUES (?,?,?,?,?,?)')
-    .bind(pid, sid, name, buf.byteLength, who(user), new Date().toISOString()).run();
+  const ins = await env.DB.prepare('INSERT INTO files (project_id, step_id, name, size, by, at, return_body, reply_to) VALUES (?,?,?,?,?,?,?,?)')
+    .bind(pid, sid, name, buf.byteLength, who(user), new Date().toISOString(), returnBody, replyTo).run();
   const id = ins.meta.last_row_id;
   try {
     for (let i = 0, seq = 0; i < buf.byteLength; i += CHUNK, seq++) {
@@ -201,7 +219,10 @@ async function uploadFile(request, env, user, pid, sid) {
     await env.DB.batch([env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ?').bind(id), env.DB.prepare('DELETE FROM files WHERE id = ?').bind(id)]);
     throw e;
   }
-  await logStmt(env.DB, pid, sid, `צורף קובץ: ${name}`, 'file', user).run();
+  if (!lib) {
+    const t = replyTo ? `הוחזר קובץ מלא: ${name} (במענה ל"${orig.name}")` : returnBody ? `צורף קובץ למילוי: ${name}. ממתין להשלמה מ${returnBody}` : `צורף קובץ: ${name}`;
+    await logStmt(env.DB, pid, sid, t, 'file', user).run();
+  }
   return json({ id, name });
 }
 
@@ -290,8 +311,12 @@ async function api(request, env, url) {
       if (!manager) return fail(403, 'רק מנהל האינטגרציה מוחק קבצים');
       const f = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(Number(r[1])).first();
       if (!f) return fail(404, 'הקובץ לא נמצא');
-      await env.DB.batch([env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ?').bind(f.id), env.DB.prepare('DELETE FROM files WHERE id = ?').bind(f.id),
-        logStmt(env.DB, f.project_id, f.step_id, `הוסר קובץ: ${f.name}`, 'file', user)]);
+      // הסרת קובץ מסירה גם את הקבצים שהוחזרו במענה לו.
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ? OR file_id IN (SELECT id FROM files WHERE reply_to = ?)').bind(f.id, f.id),
+        env.DB.prepare('DELETE FROM files WHERE id = ? OR reply_to = ?').bind(f.id, f.id),
+        ...(f.project_id === LIB ? [] : [logStmt(env.DB, f.project_id, f.step_id, `הוסר קובץ: ${f.name}`, 'file', user)]),
+      ]);
       return json({ ok: true });
     }
   }
@@ -301,7 +326,8 @@ async function api(request, env, url) {
     const projects = (await env.DB.prepare('SELECT * FROM projects ORDER BY created_at DESC').all()).results;
     const allSteps = (await env.DB.prepare('SELECT * FROM steps').all()).results;
     const users = manager ? (await env.DB.prepare('SELECT * FROM users ORDER BY body, email').all()).results : [];
-    return json({ user, projects, allSteps, users, holidays: await holidays(env.DB), today: todayIL() });
+    const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
+    return json({ user, projects, allSteps, users, library, holidays: await holidays(env.DB), today: todayIL() });
   }
 
   if (path === '/projects' && m === 'POST') {
@@ -322,7 +348,7 @@ async function api(request, env, url) {
       const project = await env.DB.prepare('SELECT * FROM projects WHERE id = ?').bind(pid).first();
       if (!project) return fail(404, 'פרויקט לא קיים');
       const log = (await env.DB.prepare('SELECT * FROM log WHERE project_id = ? ORDER BY id DESC LIMIT 500').bind(pid).all()).results;
-      const files = (await env.DB.prepare('SELECT id, step_id, name, size, by, at FROM files WHERE project_id = ? ORDER BY id').bind(pid).all()).results;
+      const files = (await env.DB.prepare('SELECT id, step_id, name, size, by, at, return_body, reply_to FROM files WHERE project_id = ? ORDER BY id').bind(pid).all()).results;
       return json({ project, files, steps: await loadSteps(env.DB, pid), log, holidays: await holidays(env.DB), today: todayIL() });
     }
     if (m === 'DELETE') {

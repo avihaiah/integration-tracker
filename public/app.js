@@ -2,7 +2,7 @@ import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shar
 import { summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
 import { mapSvg, MAP_LEGEND } from '/map.js';
 
-const S = { allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
+const S = { library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d) => (d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '');
@@ -25,7 +25,7 @@ async function call(method, path, body) {
 async function boot() {
   try {
     const b = await call('GET', '/bootstrap');
-    Object.assign(S, { allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
+    Object.assign(S, { library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
     if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
     if (S.pid) await loadProject(); else render();
   } catch (e) {
@@ -53,7 +53,7 @@ const isMine = (s) => S.user.role === 'manager' ? (s.body === S.user.body || s.s
 function render() {
   const p = S.data?.project;
   const mgr = S.user.role === 'manager';
-  const tabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן'], ['mgmt', 'מבט הנהלה'], ...(mgr ? [['admin', 'ניהול']] : [])];
+  const tabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן'], ['mgmt', 'מבט הנהלה'], ['docs', 'מסמכים'], ...(mgr ? [['admin', 'ניהול']] : [])];
   if (S.tab !== 'retro' && !tabs.some(([k]) => k === S.tab)) S.tab = 'now';
   if (S.tab === 'retro' && !p) S.tab = 'now';
   app.innerHTML = `
@@ -66,7 +66,7 @@ function render() {
   <main class="${S.tab === 'map' ? 'wide' : ''}">
     ${p ? statusBar(p) : ''}
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join('')}</div>
-    ${S.tab === 'mgmt' ? viewMgmt() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
+    ${S.tab === 'mgmt' ? viewMgmt() : S.tab === 'docs' ? viewDocs() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
   </main>`;
 }
 
@@ -113,11 +113,42 @@ function card(s) {
 
 const log = () => S.data?.log || [];
 const kb = (n) => (n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(1) + 'MB');
-// קבצים מצורפים לשלב. כולם מורידים, רק מנהל האינטגרציה מצרף ומסיר.
+// קבצים מצורפים לשלב. כולם מורידים. מנהל האינטגרציה מצרף ומסיר, והגוף שהתבקש מחזיר קובץ מלא.
+const canReturn = (f) => S.user.role === 'manager' || (S.user.role === 'member' && S.user.body === f.return_body);
+const fileLink = (f) => `<a href="/api/files/${f.id}" title="${esc(f.by || '')}, ${fmt(f.at.slice(0, 10))}">${esc(f.name)}</a> <span class="when">${kb(f.size)}</span>`;
+const delBtn = (f) => (S.user.role === 'manager' ? ` <button class="x" data-delfile="${f.id}" data-name="${esc(f.name)}" aria-label="הסרת הקובץ ${esc(f.name)}">×</button>` : '');
+const upBtn = (label, sid, extra = '') => `<label class="btn small attach">${label}<input type="file" hidden data-upload="${sid}" ${extra}></label>`;
+function fileChip(f, all) {
+  const replies = all.filter((x) => x.reply_to === f.id);
+  const wait = f.return_body && !replies.length;
+  return `<span class="file ${wait ? 'wait' : ''}">${fileLink(f)}${f.return_body ? ` <span class="badge ${wait ? 'buf' : 'ok'}">${wait ? 'ממתין להשלמה מ' + esc(f.return_body) : 'הוחזר'}</span>` : ''}${delBtn(f)}${f.return_body && canReturn(f) ? ' ' + upBtn(replies.length ? 'החזרת גרסה נוספת' : 'החזרת קובץ מלא', f.step_id, `data-reply="${f.id}"`) : ''}</span>`
+    + replies.map((r) => `<span class="file reply">↩ ${fileLink(r)}${delBtn(r)}</span>`).join('');
+}
 function filesOf(sid, compact) {
-  const list = (S.data?.files || []).filter((f) => f.step_id === sid), mgr = S.user.role === 'manager';
-  if (!list.length && !mgr) return '';
-  return `<div class="files" data-files="${sid}">${list.map((f) => `<span class="file"><a href="/api/files/${f.id}" title="${esc(f.by || '')}, ${fmt(f.at.slice(0, 10))}">${esc(f.name)}</a> <span class="when">${kb(f.size)}</span>${mgr ? ` <button class="x" data-delfile="${f.id}" data-name="${esc(f.name)}" aria-label="הסרת הקובץ ${esc(f.name)}">×</button>` : ''}</span>`).join('')}${mgr ? `<label class="btn small attach">${compact ? 'צירוף' : 'צירוף קובץ'}<input type="file" hidden data-upload="${sid}"></label>` : ''}</div>`;
+  const all = (S.data?.files || []).filter((f) => f.step_id === sid), mgr = S.user.role === 'manager';
+  if (!all.length && !mgr) return '';
+  const d = def(sid), target = d && d.side === 'us' ? d.body : 'צוות היבוא';
+  return `<div class="files" data-files="${sid}">${all.filter((f) => !f.reply_to).map((f) => fileChip(f, all)).join('')}${mgr ? upBtn(compact ? 'צירוף' : 'צירוף קובץ', sid) + (sid === 'projlog' ? '' : upBtn(compact ? 'למילוי' : 'צירוף קובץ למילוי', sid, `data-return="${esc(target)}"`)) : ''}</div>`;
+}
+// קבצים שממתינים להשלמה מהגוף של המשתמש (מנהל רואה את כולם).
+function pendingFiles() {
+  const all = S.data?.files || [];
+  const list = all.filter((f) => f.return_body && !all.some((x) => x.reply_to === f.id) && (S.user.role === 'manager' || f.return_body === S.user.body));
+  if (!list.length) return '';
+  return `<h2>קבצים שממתינים להשלמה · ${list.length}</h2>${list.map((f) => `<div class="card buf"><h3>${esc(f.name)}</h3><div class="meta">${esc(def(f.step_id)?.name || 'כללי')} · ממתין להשלמה מ${esc(f.return_body)} · צורף ב־${fmt(f.at.slice(0, 10))} על ידי ${esc(f.by || '')}</div><div class="row"><a class="btn" href="/api/files/${f.id}">הורדת הקובץ</a>${canReturn(f) ? upBtn('החזרת קובץ מלא', f.step_id, `data-reply="${f.id}"`).replace('btn small', 'btn primary') : ''}</div></div>`).join('')}`;
+}
+function viewDocs() {
+  const mgr = S.user.role === 'manager';
+  return `<h2>מסמכים כלליים</h2><p class="empty" style="padding:0 0 .5rem">נהלים, מסמכי API ותבניות שמשותפים לכל הפרויקטים.</p>
+    ${mgr ? `<div class="row" style="margin-bottom:.75rem">${upBtn('העלאת מסמך', 'library', 'data-lib="1"').replace('btn small', 'btn primary')}</div>` : ''}
+    ${S.library.length ? `<div class="tablewrap"><table><thead><tr><th>מסמך</th><th>גודל</th><th>הועלה על ידי</th><th>תאריך</th><th></th></tr></thead><tbody>${S.library.map((f) => `<tr><td><a class="doc" href="/api/files/${f.id}">${esc(f.name)}</a></td><td>${kb(f.size)}</td><td>${esc(f.by || '')}</td><td>${fmt(f.at.slice(0, 10))}</td><td>${mgr ? `<button class="btn small" data-delfile="${f.id}" data-name="${esc(f.name)}">הסרה</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">עוד לא הועלו מסמכים.</p>'}`;
+}
+// ---- הזמנת משתמש במייל ----
+function inviteText(u) {
+  const first = (u.name || '').trim().split(' ')[0], me = (S.user.name || '').trim().split(' ')[0];
+  const what = u.role === 'viewer' ? 'במערכת רואים איפה כל אינטגרציה עומדת, מה נעשה ומה הצעד הבא.' : u.role === 'manager' ? 'במערכת רואים איפה כל אינטגרציה עומדת, ומעדכנים את השלבים של כל הגופים.' : `במערכת רואים איפה כל אינטגרציה עומדת, ומעדכנים את השלבים של ${u.body}.`;
+  return { subject: 'הזמנה למערכת מעקב האינטגרציה',
+    body: [`היי${first ? ' ' + first : ''},`, '', `הוספתי אותך למערכת מעקב האינטגרציה, מטעם ${u.body}.`, what, '', 'איך נכנסים:', `1. פותחים את הקישור: ${location.origin}`, `2. מקלידים את המייל שלך: ${u.email}`, '3. מקבלים קוד למייל, מקלידים אותו ונכנסים. אין סיסמה.', '', 'תודה,' + (me ? '\n' + me : '')].join('\n') };
 }
 function custLine(s, cur, el) {
   if (s.side !== 'cust' || cur.status !== 'doing' || !(s.remind || []).some((n) => el >= n)) return '';
@@ -160,7 +191,7 @@ function viewNow() {
   const hidden = [...gates, ...stuck, ...doing, ...next].filter((s) => !f(s)).length;
   const sec = (title, list, fn) => (list.filter(f).length ? `<h2>${title} · ${list.filter(f).length}</h2>${list.filter(f).map(fn).join('')}` : '');
   const closed = !!st().g3?.approved_at;
-  const body = (closed ? '' : riskBlock()) + sec('צריך בדיקה', stuck, stuckCard) + sec('שערים שממתינים לאישור', gates, gateCard) + sec('בתהליך', doing, card) + sec('אפשר להתחיל', next, card);
+  const body = (closed ? '' : riskBlock()) + pendingFiles() + sec('צריך בדיקה', stuck, stuckCard) + sec('שערים שממתינים לאישור', gates, gateCard) + sec('בתהליך', doing, card) + sec('אפשר להתחיל', next, card);
   return `<div class="row" style="margin-bottom:.75rem"><label class="row"><input type="checkbox" id="mine" ${S.mine ? 'checked' : ''}> רק מה שנוגע לגוף שלי (${esc(S.user.body)})</label></div>
     ${S.user.role !== 'viewer' ? `<div class="note row"><input type="text" id="qnote" placeholder="הערה כללית ליומן הפרויקט"><button class="btn" id="qsave">שמירה</button></div>` : ''}
     ${closed ? '<p class="empty">האינטגרציה נסגרה.</p>' : body || '<p class="empty">אין כרגע פעולות פתוחות.</p>'}
@@ -313,7 +344,7 @@ function viewAdmin() {
       <label>גוף<select name="body">${BODIES.map((b) => `<option>${b}</option>`).join('')}</select></label>
       <label>תפקיד<select name="role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">הוספה או עדכון</button></form>
     <div class="tablewrap"><table><thead><tr><th>מייל</th><th>שם</th><th>גוף</th><th>תפקיד</th><th></th></tr></thead><tbody>
-    ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}</td><td>${u.email === S.user.email ? '' : `<button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>`}</td></tr>`).join('')}</tbody></table></div>
+    ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}</td><td>${u.email === S.user.email ? '' : `<a class="btn small" data-invite="${esc(u.email)}" href="#">שליחת הזמנה במייל</a> <button class="btn small" data-copyinvite="${esc(u.email)}">העתקת נוסח</button> <button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>`}</td></tr>`).join('')}</tbody></table></div>
     <h2>ימי חג (משותף לכל הפרויקטים)</h2>
     <form class="inline" id="newhol"><label>תאריך<input type="date" name="d" required></label><button class="btn">הוספה</button></form>
     <div class="row">${S.holidays.map((d) => `<span class="chip">${fmt(d)} <button class="btn small" data-delhol="${d}" aria-label="הסרת ${fmt(d)}">הסרה</button></span>`).join('') || '<span class="empty">לא הוגדרו חגים.</span>'}</div>
@@ -329,6 +360,13 @@ const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/
 app.addEventListener('click', (e) => {
   const t = e.target;
   if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
+  if (t.dataset.invite || t.dataset.copyinvite) {
+    e.preventDefault();
+    const u = S.users.find((x) => x.email === (t.dataset.invite || t.dataset.copyinvite)), m = inviteText(u);
+    if (t.dataset.copyinvite) return copy(m.body, 'נוסח ההזמנה הועתק');
+    location.href = `mailto:${encodeURIComponent(u.email)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
+    return;
+  }
   if (t.dataset.delfile) { if (confirm(`להסיר את הקובץ "${t.dataset.name}"?`)) act(() => call('DELETE', '/files/' + t.dataset.delfile), 'הקובץ הוסר'); return; }
   const mp = t.closest('[data-map]');
   if (mp) { document.getElementById('mapdetail').innerHTML = mapDetail(mp.dataset.map); return; }
@@ -369,9 +407,12 @@ app.addEventListener('change', (e) => {
     if (f.size > 10 * 1024 * 1024) return toast('הקובץ גדול מדי. הגודל המרבי הוא 10MB', true);
     toast('מעלה את הקובץ...');
     return act(async () => {
-      const r = await fetch(`/api/projects/${S.pid}/steps/${t.dataset.upload}/files`, { method: 'POST', headers: { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' }, body: f });
+      const h = { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' };
+      if (t.dataset.reply) h['X-Reply-To'] = t.dataset.reply;
+      if (t.dataset.return) h['X-Return-Body'] = encodeURIComponent(t.dataset.return);
+      const r = await fetch(`/api/projects/${t.dataset.lib ? '_library' : S.pid}/steps/${t.dataset.upload}/files`, { method: 'POST', headers: h, body: f });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ההעלאה נכשלה');
-    }, 'הקובץ צורף');
+    }, t.dataset.reply ? 'הקובץ הוחזר' : 'הקובץ צורף');
   }
   if (t.id === 'proj') { S.pid = t.value; localStorage.setItem('it.pid', S.pid); S.data = null; S.retro = null; if (S.tab === 'retro') S.tab = 'all'; return loadProject(); }
   const rr = t.closest('[data-r]');

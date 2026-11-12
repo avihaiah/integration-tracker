@@ -6,11 +6,11 @@
   "workers_dev": true,
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "integration-tracker-db", "database_id": "REPLACE_D1_ID" }
+    { "binding": "DB", "database_name": "integration-tracker-db", "database_id": "cc77a94f-5f91-4016-a92d-5faa947e786c" }
   ],
   "vars": {
     "ACCESS_TEAM_DOMAIN": "odd-firefly-1178.cloudflareaccess.com",
-    "ACCESS_AUD": "REPLACE_AUD",
+    "ACCESS_AUD": "63286bc58a8ec70f71aeb6bdd7e2c175aa5637aa220ece9ef75126cefd8d3dc1",
     "ADMIN_EMAIL": "avihaiah@postil.com"
   },
   "observability": { "enabled": true }

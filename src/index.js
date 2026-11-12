@@ -374,7 +374,9 @@ async function api(request, env, url) {
 
   if (path === '/bootstrap' && m === 'GET') {
     const projects = (await env.DB.prepare('SELECT * FROM projects ORDER BY created_at DESC').all()).results;
-    const allSteps = (await env.DB.prepare('SELECT * FROM steps').all()).results;
+    // מבט ההנהלה: רק למנהל האינטגרציה, לתפקיד צפייה ולמי שמסווג כהנהלה.
+    const mgmt = manager || user.role === 'viewer' || user.body === 'הנהלה';
+    const allSteps = mgmt ? (await env.DB.prepare('SELECT * FROM steps').all()).results : [];
     const users = manager ? (await env.DB.prepare('SELECT * FROM users ORDER BY body, email').all()).results : [];
     const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
     const templates = (await env.DB.prepare('SELECT * FROM templates').all()).results.map((t) => ({ ...t, file_ids: JSON.parse(t.file_ids) }));
@@ -438,7 +440,7 @@ async function api(request, env, url) {
     if (m === 'DELETE') { await env.DB.prepare('DELETE FROM templates WHERE step_id = ?').bind(r[1]).run(); return json({ ok: true }); }
     if (m === 'PUT') {
       const subject = String(body.subject || '').trim(), text = String(body.body || '').trim();
-      const ids = [...new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(Number).filter(Number.isInteger))].slice(0, 30);
+      const ids = []; // תבנית מייל היא טקסט בלבד. צירוף קבצים הוסר לבקשת אביחי (12.11.2026).
       if (!subject || subject.length > 200 || !text || text.length > 20000) return fail(400, 'חסר נושא או נוסח, או שהם ארוכים מדי');
       await env.DB.prepare(`INSERT INTO templates (step_id, subject, body, file_ids, by, at) VALUES (?,?,?,?,?,?)
         ON CONFLICT (step_id) DO UPDATE SET subject = excluded.subject, body = excluded.body, file_ids = excluded.file_ids, by = excluded.by, at = excluded.at`)

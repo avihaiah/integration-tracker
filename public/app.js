@@ -1,5 +1,5 @@
 import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shared/model.js';
-import { summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
+import { schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
 import { mapSvg, MAP_LEGEND } from '/map.js';
 
 const S = { templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
@@ -50,6 +50,7 @@ const st = () => S.data?.steps || {};
 const ballOf = (s) => st()[s.id]?.ball || s.body || 'מנהל האינטגרציה';
 const isMine = (s) => S.user.role === 'manager' ? (s.body === S.user.body || s.side === 'cust' || s.body === null) || ballOf(s) === S.user.body : s.body === S.user.body || ballOf(s) === S.user.body;
 
+const canMgmt = () => S.user.role === 'manager' || S.user.role === 'viewer' || S.user.body === 'הנהלה';
 function mineCount() {
   if (!S.data || S.user.role === 'viewer' || st().g3?.approved_at) return 0;
   const all = S.data.files || [];
@@ -60,7 +61,7 @@ function mineCount() {
 function render() {
   const p = S.data?.project;
   const mgr = S.user.role === 'manager';
-  const tabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן'], ['mgmt', 'מבט הנהלה'], ['docs', 'מסמכים'], ...(mgr ? [['admin', 'ניהול']] : [])];
+  const tabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן'], ...(canMgmt() ? [['mgmt', 'מבט הנהלה']] : []), ['docs', 'מסמכים'], ...(mgr ? [['admin', 'ניהול']] : [])];
   if (S.tab !== 'retro' && !tabs.some(([k]) => k === S.tab)) S.tab = 'now';
   if (S.tab === 'retro' && !p) S.tab = 'now';
   app.innerHTML = `
@@ -96,7 +97,7 @@ function tourSteps() {
     { tab: 'map', sel: '[data-tab=map]', title: 'מפת הנתיב', text: 'כל הפרויקט בתמונה אחת: מסלול לכל גוף, ציר זמן, וקו מקווקו שמסמן את היום. ירוק הוא בזמן, כתום בתוך המרווח, אדום מעבר למקסימום. מעוין הוא שער: נקודת אישור שבלעדיה לא ממשיכים הלאה.' },
     { tab: 'all', sel: '[data-tab=all]', title: 'כל השלבים', text: 'הרשימה המלאה, עם תאריכים, ימי עבודה וקבצים. כאן מורידים קובץ שצורף לשלב, ומחזירים קובץ שהתבקשת למלא.' },
     { tab: 'log', sel: '[data-tab=log]', title: 'יומן', text: 'כל פעולה נרשמת כאן לבד, עם שם ותאריך. אפשר גם להוסיף הערה חופשית לכל שלב, למשל למה משהו מתעכב.' },
-    { tab: 'mgmt', sel: '[data-tab=mgmt]', title: 'מבט הנהלה', text: 'כל הפרויקטים בטבלה אחת, עם מצב לכל אחד: במסלול, לשים לב או בסיכון.' },
+    ...(canMgmt() ? [{ tab: 'mgmt', sel: '[data-tab=mgmt]', title: 'מבט הנהלה', text: 'כרטיס לכל פרויקט: באיזה שלב הוא, מה פתוח עכשיו ואצל מי, מה מעכב, ומתי הוא צפוי להיסגר מול התכנון.' }] : []),
     { tab: 'docs', sel: '[data-tab=docs]', title: 'מסמכים', text: 'נהלים, מסמכי API ותבניות שמשותפים לכל הפרויקטים.' },
     ...(r === 'manager' ? [{ tab: 'admin', sel: '[data-tab=admin]', title: 'ניהול', text: 'פתיחת פרויקט חדש, הוספת משתמשים ושליחת הזמנות, וימי חג. הלשונית הזאת מופיעה רק למנהל האינטגרציה.' }] : []),
     { title: 'זהו, אפשר להתחיל', text: 'המדריך יופיע שוב בכניסה הבאה, עד שתלחצו "דלג על המדריך". אחרי זה אפשר לפתוח אותו בכל רגע בלחצן "מדריך" למעלה.' },
@@ -299,41 +300,9 @@ const tplFill = (t) => t.replaceAll('{פרויקט}', S.data?.project.name || ''
 function mailBtn(s) {
   const t = tplOf(s.id);
   if (!t || S.user.role === 'viewer') return '';
-  const files = t.file_ids.map((id) => S.library.find((f) => f.id === id)).filter(Boolean);
-  return `<details class="mailtpl"><summary>מייל מוכן לשלב הזה${files.length ? ` · ${files.length} קבצים` : ''}</summary>
-    <div class="mailprev"><div><b>נושא:</b> ${esc(tplFill(t.subject))}</div><pre dir="auto">${esc(tplFill(t.body))}</pre>${files.length ? `<div class="when">קבצים מצורפים: ${files.map((f) => esc(f.name)).join(', ')}</div>` : ''}</div>
-    <div class="row">${files.length ? `<button class="btn primary" data-mail="eml" data-sid="${s.id}">הורדת טיוטת מייל עם הקבצים</button>` : ''}<button class="btn ${files.length ? '' : 'primary'}" data-mail="mailto" data-sid="${s.id}">פתיחה במייל${files.length ? ' בלי הקבצים' : ''}</button><button class="btn" data-mail="copy" data-sid="${s.id}">העתקת נוסח</button></div></details>`;
-}
-const b64 = (buf) => { let o = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) o += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(o).replace(/(.{76})/g, '$1\r\n'); };
-const b64u = (str) => b64(new TextEncoder().encode(str));
-// קובץ eml עם הכותרת X-Unsent נפתח באאוטלוק כטיוטה לעריכה, עם הנוסח והקבצים כבר בפנים.
-const IMG_TOKEN = /\{תמונה:([^}]+)\}/g;
-const plainBody = (t) => tplFill(t.body).replace(IMG_TOKEN, '');
-async function buildEml(t) {
-  const bd = 'it' + Math.random().toString(36).slice(2), rel = bd + 'r';
-  const files = t.file_ids.map((id) => S.library.find((f) => f.id === id)).filter(Boolean);
-  const text = tplFill(t.body);
-  const rtl = (text.match(/[\u0590-\u05FF]/g) || []).length > (text.match(/[A-Za-z]/g) || []).length;
-  // תמונה בגוף המייל: {תמונה:שם קובץ מהספרייה}
-  const inline = [];
-  const lines = text.split('\n').map((ln, i, all) => {
-    const m = ln.trim().match(/^\{תמונה:([^}]+)\}$/);
-    if (m) { const f = S.library.find((x) => x.name === m[1].trim()); if (!f) return ''; inline.push(f); return `<img src="cid:img${inline.length}@it" style="max-width:520px">`; }
-    const head = /:\s*$/.test(ln) && ln.trim().length < 70 && (i === 0 || !all[i - 1].trim());
-    return head ? `<b><u>${esc(ln)}</u></b>` : esc(ln);
-  });
-  const html = `<html><body dir="${rtl ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${lines.join('<br>')}</body></html>`;
-  const enc = (str) => `=?UTF-8?B?${b64u(str).replace(/\r\n/g, '')}?=`;
-  const get = async (f) => { const r = await fetch('/api/files/' + f.id); if (!r.ok) throw new Error('לא הצלחתי להוריד את ' + f.name); return b64(await r.arrayBuffer()); };
-  const mime = (n) => ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' }[n.split('.').pop().toLowerCase()] || 'application/octet-stream');
-  const parts = [`X-Unsent: 1\r\nSubject: ${enc(tplFill(t.subject))}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${bd}"\r\n`,
-    `--${bd}\r\nContent-Type: multipart/related; boundary="${rel}"\r\n`,
-    `--${rel}\r\nContent-Type: text/html; charset="utf-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64u(html)}\r\n`];
-  for (let i = 0; i < inline.length; i++) parts.push(`--${rel}\r\nContent-Type: ${mime(inline[i].name)}; name="${enc(inline[i].name)}"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <img${i + 1}@it>\r\nContent-Disposition: inline; filename="${enc(inline[i].name)}"\r\n\r\n${await get(inline[i])}\r\n`);
-  parts.push(`--${rel}--\r\n`);
-  for (const f of files.filter((x) => !inline.includes(x))) parts.push(`--${bd}\r\nContent-Type: ${mime(f.name)}; name="${enc(f.name)}"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${enc(f.name)}"\r\n\r\n${await get(f)}\r\n`);
-  parts.push(`--${bd}--\r\n`);
-  return new Blob([parts.join('\r\n')], { type: 'message/rfc822' });
+  return `<details class="mailtpl"><summary>מייל מוכן לשלב הזה</summary>
+    <div class="mailprev"><div><b>נושא:</b> ${esc(tplFill(t.subject))}</div><pre dir="auto">${esc(tplFill(t.body))}</pre></div>
+    <div class="row"><button class="btn primary" data-mail="mailto" data-sid="${s.id}">פתיחת המייל</button><button class="btn" data-mail="copy" data-sid="${s.id}">העתקת נוסח</button></div></details>`;
 }
 
 function gateCard(s) {
@@ -464,29 +433,67 @@ function viewRetro() {
     <tr class="phase"><td colspan="5">משימות מקבילות</td></tr>${PAR.map(line).join('')}</tbody></table></div>`;
 }
 
-// ---- מבט הנהלה ----
+// ---- מבט הנהלה: כרטיס לכל פרויקט ----
 function overview() {
   return S.projects.map((p) => {
     const steps = Object.fromEntries(S.allSteps.filter((x) => x.project_id === p.id).map((x) => [x.step_id, x]));
     const sum = summary(p, steps, S.holidays, S.today);
     const rk = risks(p, steps, S.holidays, S.today, p.id === S.pid ? log() : [], sum);
-    const cur = STEPS.find((s) => steps[s.id]?.status === 'doing') || STEPS.find((s) => s.side === 'gate' && gateState(s, steps) === 'ready') || STEPS.find((s) => !isComplete(s.id, steps));
-    const last = Object.values(steps).map((x) => x.updated_at).filter(Boolean).sort().pop();
-    return { p, sum, status: projectStatus(sum, rk), phase: sum.closed ? 'נסגר' : PHASES[(cur || STEPS[0]).phase], next: rk[0]?.text || '', last: last ? last.slice(0, 10) : '',
+    const real = STEPS.filter((s) => s.side !== 'gate');
+    const doing = real.filter((s) => steps[s.id]?.status === 'doing');
+    const gatesReady = STEPS.filter((s) => s.side === 'gate' && gateState(s, steps) === 'ready');
+    const cur = doing[0] || gatesReady[0] || STEPS.find((s) => !isComplete(s.id, steps));
+    const lastRow = Object.values(steps).filter((x) => x.updated_at).sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))[0];
+    const end = sum.closed ? steps.g3.approved_at : S.today;
+    const total = workdays(p.start, end, S.holidays);
+    const cust = real.filter((s) => s.side === 'cust').reduce((n, s) => n + (elapsed(steps[s.id], S.holidays, S.today) || 0), 0);
+    const planClose = schedule(p, {}, S.holidays, 'opt', p.start).g3.end;
+    const closeNow = sum.closed ? steps.g3.approved_at : sum.closeEarly;
+    const delay = closeNow > planClose ? workdays(planClose, closeNow, S.holidays) - 1 : 0;
+    const nextGate = STEPS.find((s) => s.side === 'gate' && !steps[s.id]?.approved_at);
+    const phases = PHASES.map((name, i) => {
+      const list = real.filter((s) => s.phase === i), done = list.filter((s) => steps[s.id]?.status === 'done').length;
+      const gate = STEPS.find((s) => s.side === 'gate' && s.phase === i);
+      const complete = done === list.length && (!gate || !!steps[gate.id]?.approved_at);
+      return { name, done, n: list.length, state: complete ? 'done' : list.some((s) => (steps[s.id]?.status || 'todo') !== 'todo') || (cur && cur.phase === i) ? 'cur' : 'todo' };
+    });
+    return { p, steps, sum, rk, doing, gatesReady, phases, status: projectStatus(sum, rk), phase: sum.closed ? 'נסגר' : PHASES[(cur || STEPS[0]).phase],
+      done: real.filter((s) => steps[s.id]?.status === 'done').length, n: real.length, total, cust, ours: Math.max(0, total - cust), planClose, delay, nextGate,
+      nextGateDate: nextGate ? sum.opt[nextGate.id].end : null, last: lastRow ? { d: lastRow.updated_at.slice(0, 10), by: lastRow.updated_by } : null, next: rk[0]?.text || '',
       close: sum.closed ? fmt(steps.g3.approved_at) : sum.closeEarly === sum.closeLate ? fmt(sum.closeEarly) : `${fmt(sum.closeEarly)} עד ${fmt(sum.closeLate)}` };
   });
 }
 const statusClass = { 'נסגר': 'todo', 'בסיכון': 'over', 'לשים לב': 'buf', 'במסלול': 'ok' };
+const statusOrder = { 'בסיכון': 0, 'לשים לב': 1, 'במסלול': 2, 'נסגר': 3 };
+function mgmtCard(r) {
+  const s = r.sum, pct = Math.round((r.done / r.n) * 100), bufPct = Math.min(100, s.pct);
+  const open = [
+    ...r.gatesReady.map((g) => `<li><span class="badge buf">שער ממתין לאישור</span> ${esc(g.name)} · ${esc(g.body || 'מנהל האינטגרציה')}</li>`),
+    ...r.doing.map((d) => { const c = r.steps[d.id], el = elapsed(c, S.holidays, S.today), z = d.side === 'cust' ? 'cust' : zone(d, el); return `<li><span class="badge ${z}">${z === 'over' ? 'חורג' : z === 'buf' ? 'במרווח' : z === 'cust' ? 'אצל הלקוח' : 'בזמן'}</span> ${esc(d.name)} · הכדור אצל ${esc(c.ball || d.body)} · פתוח ${days(el)} (תכנון: ${plan(d)})</li>`; }),
+  ];
+  return `<div class="mcard ${statusClass[r.status]}">
+    <div class="mhead"><div><a href="#" data-open="${r.p.id}" class="mname">${esc(r.p.name)}</a><div class="when">נפתח ב־${fmt(r.p.start)} · ${s.closed ? 'נמשך' : 'יום עבודה'} ${r.total}${r.last ? ` · עדכון אחרון ${fmt(r.last.d)}, ${esc(r.last.by || '')}` : ''}</div></div><span class="badge big ${statusClass[r.status]}">${r.status}</span></div>
+    <div class="mphases">${r.phases.map((ph) => `<div class="mph ${ph.state}"><div class="bar"></div><b>${ph.name}</b><span>${ph.done} מתוך ${ph.n}</span></div>`).join('')}</div>
+    <div class="mgrid">
+      <div class="mbox"><div class="k">${s.closed ? 'נסגר בתאריך' : 'צפי סגירה'}</div><div class="v">${r.close}</div><div class="when">תכנון מקורי: ${fmt(r.planClose)}${r.delay ? ` · <b class="late">${s.closed ? 'איחור' : 'עיכוב צפוי'} של ${days(r.delay)}</b>` : ' · בזמן'}</div></div>
+      <div class="mbox"><div class="k">התקדמות</div><div class="v">${r.done} מתוך ${r.n} שלבים</div><div class="meter"><i style="width:${pct}%"></i></div></div>
+      <div class="mbox"><div class="k">מרווח בצד שלנו</div><div class="v">נוצלו ${Math.min(s.used, s.span)} מתוך ${s.span} ימים</div><div class="meter ${s.pct < 50 ? 'ok' : s.pct < 100 ? 'buf' : 'over'}"><i style="width:${bufPct}%"></i></div></div>
+      <div class="mbox"><div class="k">ימי עבודה עד כה</div><div class="v">אצלנו ${r.ours} · אצל הלקוח ${r.cust}</div><div class="when">בייסליין לצד שלנו: 9 עד 20 ימי עבודה</div></div>
+    </div>
+    ${s.closed ? '' : `<div class="mcols"><div><h4>פתוח עכשיו</h4>${open.length ? `<ul>${open.join('')}</ul>` : '<div class="when">אין שלב בתהליך. ממתין להתחלת השלב הבא.</div>'}${r.nextGate ? `<div class="when">אבן הדרך הבאה: ${esc(r.nextGate.name)}, צפוי ב־${fmt(r.nextGateDate)}</div>` : ''}</div>
+      <div><h4>מה דורש תשומת לב</h4>${r.rk.length ? `<ul>${r.rk.slice(0, 3).map((x) => `<li class="l${x.level}">${esc(x.text)}</li>`).join('')}</ul>` : '<div class="when">אין כרגע חריגות.</div>'}</div></div>`}
+  </div>`;
+}
 function viewMgmt() {
-  const rows = overview();
+  if (!canMgmt()) return '<p class="empty">מבט ההנהלה פתוח למנהל האינטגרציה ולהנהלה בלבד.</p>';
+  const rows = overview().sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || b.delay - a.delay);
   const count = (k) => rows.filter((r) => r.status === k).length;
   if (!rows.length) return '<p class="empty">אין עדיין פרויקטים.</p>';
-  return `<div class="row" style="margin-bottom:.75rem"><b>${rows.length - count('נסגר')} פרויקטים פעילים</b><span class="badge over">בסיכון: ${count('בסיכון')}</span><span class="badge buf">לשים לב: ${count('לשים לב')}</span><span class="badge todo">נסגרו: ${count('נסגר')}</span><span class="spacer" style="flex:1"></span><button class="btn" id="copymgmt">העתקת סיכום למייל</button></div>
-    <div class="tablewrap"><table><thead><tr><th>פרויקט</th><th>מצב</th><th>שלב</th><th>צפי סגירה</th><th>מרווח בצד שלנו</th><th>הדבר הבא לשים לב אליו</th><th>עדכון אחרון</th></tr></thead><tbody>
-    ${rows.map((r) => `<tr><td><a href="#" data-open="${r.p.id}">${esc(r.p.name)}</a></td><td><span class="badge ${statusClass[r.status]}">${r.status}</span></td><td>${r.phase}</td><td>${r.close}</td><td>${r.sum.closed ? '' : `נוצלו ${Math.min(r.sum.used, r.sum.span)} מתוך ${r.sum.span}`}</td><td>${esc(r.next)}</td><td>${fmt(r.last)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="msum"><div><b>${rows.length - count('נסגר')}</b><span>פרויקטים פעילים</span></div><div class="over"><b>${count('בסיכון')}</b><span>בסיכון</span></div><div class="buf"><b>${count('לשים לב')}</b><span>לשים לב</span></div><div class="ok"><b>${count('במסלול')}</b><span>במסלול</span></div><div><b>${count('נסגר')}</b><span>נסגרו</span></div><span style="flex:1"></span><button class="btn" id="copymgmt">העתקת סיכום למייל</button></div>
+    ${rows.map(mgmtCard).join('')}`;
 }
 function mgmtText() {
-  return 'סיכום אינטגרציות, ' + fmt(S.today) + '\n\n' + overview().map((r) => `${r.p.name}: ${r.status}. שלב: ${r.phase}. ${r.sum.closed ? 'נסגר בתאריך' : 'צפי סגירה'}: ${r.close}.${r.next ? ' לשים לב: ' + r.next + '.' : ''}`).join('\n');
+  return 'סיכום אינטגרציות, ' + fmt(S.today) + '\n\n' + overview().map((r) => `${r.p.name}: ${r.status}. שלב: ${r.phase}, הושלמו ${r.done} מתוך ${r.n} שלבים. ${r.sum.closed ? 'נסגר בתאריך' : 'צפי סגירה'}: ${r.close}${r.delay ? ` (${days(r.delay)} אחרי התכנון המקורי)` : ''}.${r.doing.length ? ' פתוח עכשיו: ' + r.doing.map((d) => `${d.name} אצל ${r.steps[d.id].ball || d.body}`).join(', ') + '.' : ''}${r.next ? ' לשים לב: ' + r.next + '.' : ''}`).join('\n\n');
 }
 function statusText() {
   const p = S.data.project, sum = summary(p, st(), S.holidays, S.today);
@@ -513,14 +520,12 @@ function viewAdmin() {
     <div class="tablewrap"><table><thead><tr><th>מייל</th><th>שם</th><th>גוף</th><th>תפקיד</th><th></th></tr></thead><tbody>
     ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}</td><td>${u.email === S.user.email ? '' : `<a class="btn small" data-invite="${esc(u.email)}" href="#">שליחת הזמנה במייל</a> <button class="btn small" data-copyinvite="${esc(u.email)}">העתקת נוסח</button> <button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>`}</td></tr>`).join('')}</tbody></table></div>
     <h2>תבניות מייל לשלבים</h2>
-    <p class="empty" style="padding:0">מייל מוכן שמופיע בכרטיס השלב: נושא, נוסח, וקבצים מלשונית "מסמכים". אפשר לכתוב {פרויקט} בכל מקום שבו צריך להופיע שם הפרויקט.</p>
-    ${S.templates.length ? `<div class="tablewrap"><table><thead><tr><th>שלב</th><th>נושא</th><th>קבצים</th><th></th></tr></thead><tbody>${S.templates.map((t) => `<tr><td>${esc(def(t.step_id)?.name || t.step_id)}</td><td>${esc(t.subject)}</td><td>${t.file_ids.map((id) => esc(S.library.find((f) => f.id === id)?.name || 'קובץ שהוסר')).join(', ')}</td><td><button class="btn small" data-tpledit="${t.step_id}">עריכה</button> <button class="btn small" data-tpldel="${t.step_id}">מחיקה</button></td></tr>`).join('')}</tbody></table></div>` : ''}
-    ${(() => { const cur = S.templates.find((t) => t.step_id === S.tplEdit) || { subject: '', body: '', file_ids: [] }; return `<form class="tplform" id="tplform">
+    <p class="empty" style="padding:0">נוסח מייל מוכן שמופיע בכרטיס השלב, ונפתח בלחיצה כמייל חדש. אפשר לכתוב {פרויקט} בכל מקום שבו צריך להופיע שם הפרויקט.</p>
+    ${S.templates.length ? `<div class="tablewrap"><table><thead><tr><th>שלב</th><th>נושא</th><th></th></tr></thead><tbody>${S.templates.map((t) => `<tr><td>${esc(def(t.step_id)?.name || t.step_id)}</td><td>${esc(t.subject)}</td><td><button class="btn small" data-tpledit="${t.step_id}">עריכה</button> <button class="btn small" data-tpldel="${t.step_id}">מחיקה</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(() => { const cur = S.templates.find((t) => t.step_id === S.tplEdit) || { subject: '', body: '' }; return `<form class="tplform" id="tplform">
       <label>שלב<select name="step">${[...STEPS, ...PAR].map((x) => `<option value="${x.id}" ${x.id === S.tplEdit ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <label>נושא המייל<input type="text" name="subject" required maxlength="200" value="${esc(cur.subject)}"></label>
-      <label>נוסח המייל<textarea name="body" rows="8" required maxlength="20000">${esc(cur.body)}</textarea></label>
-      <div class="when">קבצים לצרף, מתוך לשונית "מסמכים":</div>
-      <div class="row">${S.library.map((f) => `<label class="row"><input type="checkbox" name="fid" value="${f.id}" ${cur.file_ids.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') || '<span class="when">עוד אין מסמכים בספרייה. מעלים אותם קודם בלשונית "מסמכים".</span>'}</div>
+      <label>נוסח המייל<textarea name="body" rows="8" required maxlength="20000" dir="auto">${esc(cur.body)}</textarea></label>
       <div class="row"><button class="btn primary">${S.tplEdit ? 'שמירת השינויים' : 'שמירת תבנית'}</button>${S.tplEdit ? '<button type="button" class="btn" data-tpledit="">ביטול עריכה</button>' : ''}</div></form>`; })()}
     <h2>ימי חג (משותף לכל הפרויקטים)</h2>
     <form class="inline" id="newhol"><label>תאריך<input type="date" name="d" required></label><button class="btn">הוספה</button></form>
@@ -538,11 +543,16 @@ app.addEventListener('click', (e) => {
   const t = e.target;
   if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
   if (t.dataset.mail) {
-    const tp = tplOf(t.dataset.sid);
-    if (t.dataset.mail === 'copy') return copy(plainBody(tp), 'הנוסח הועתק');
-    if (t.dataset.mail === 'mailto') { location.href = `mailto:?subject=${encodeURIComponent(tplFill(tp.subject))}&body=${encodeURIComponent(plainBody(tp).slice(0, 1800))}`; return; }
-    toast('מכין את הטיוטה...');
-    return buildEml(tp).then((blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `טיוטה - ${tplFill(tp.subject).replace(/[\\/:*?"<>|]/g, ' ')}.eml`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('הטיוטה ירדה. פותחים אותה, מוסיפים נמען ושולחים'); }).catch((err) => toast(err.message, true));
+    const tp = tplOf(t.dataset.sid), subject = tplFill(tp.subject), text = tplFill(tp.body);
+    if (t.dataset.mail === 'copy') return copy(text, 'הנוסח הועתק');
+    // קישור למייל מוגבל באורך. נוסח ארוך מועתק ללוח, והמייל נפתח עם הנושא בלבד.
+    // בחלונות קישור ארוך נחתך בסביבות 2,000 תווים. במק אפשר הרבה יותר.
+    const limit = /Mac|iPhone|iPad/.test(navigator.platform) ? 12000 : 1500;
+    if (encodeURIComponent(text).length > limit) {
+      navigator.clipboard.writeText(text).then(() => toast('הנוסח ארוך, ולכן הועתק. במייל שנפתח: הדבקה בגוף ההודעה'), () => toast('לא הצלחתי להעתיק. השתמשו ב"העתקת נוסח"', true));
+      location.href = `mailto:?subject=${encodeURIComponent(subject)}`;
+    } else location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
+    return;
   }
   if (t.dataset.tpledit !== undefined) { S.tplEdit = t.dataset.tpledit; return render(); }
   if (t.dataset.tpldel && confirm('למחוק את תבנית המייל של השלב הזה?')) return act(() => call('DELETE', '/templates/' + t.dataset.tpldel), 'התבנית נמחקה');
@@ -619,8 +629,7 @@ app.addEventListener('submit', (e) => {
   if (e.target.id === 'newproj') return act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; }, 'הפרויקט נפתח');
   if (e.target.id === 'newuser') return act(() => call('POST', '/users', f), 'המשתמש נשמר');
   if (e.target.id === 'tplform') {
-    const ids = [...e.target.querySelectorAll('[name=fid]:checked')].map((x) => Number(x.value));
-    return act(async () => { await call('PUT', '/templates/' + f.step, { subject: f.subject, body: f.body, file_ids: ids }); S.tplEdit = ''; }, 'התבנית נשמרה');
+    return act(async () => { await call('PUT', '/templates/' + f.step, { subject: f.subject, body: f.body }); S.tplEdit = ''; }, 'התבנית נשמרה');
   }
   if (e.target.id === 'newhol') return act(() => call('PUT', '/holidays', { holidays: [...S.holidays, f.d] }), 'עודכן');
 });

@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { workdays, endAfter, nextWorkday, isWorkday, zone, schedule, summary, canStart, gateState } from '../public/shared/calc.js';
+import { STEPS, PAR, def, canEdit, BASE_US } from '../public/shared/model.js';
+
+const H = ['2026-09-13', '2026-09-21'];
+
+test('ימי עבודה: ראשון עד חמישי, בלי חגים', () => {
+  assert.equal(isWorkday('2026-11-12'), true);   // חמישי
+  assert.equal(isWorkday('2026-11-13'), false);  // שישי
+  assert.equal(isWorkday('2026-11-14'), false);  // שבת
+  assert.equal(isWorkday('2026-11-15'), true);   // ראשון
+  assert.equal(isWorkday('2026-09-13', H), false);
+});
+
+test('ספירה כוללת את יום ההתחלה', () => {
+  assert.equal(workdays('2026-11-12', '2026-11-12'), 1);
+  assert.equal(workdays('2026-11-12', '2026-11-15'), 2);
+  assert.equal(workdays('2026-11-08', '2026-11-12'), 5);
+});
+
+test('קייס Fullhub: 6.8 עד 24.9.2026', () => {
+  // המערכת סופרת את יום ההתחלה כיום 1, ולכן 34. הקייס (מצגת v3) ספר הפרשים בין תאריכים, ולכן 33.
+  assert.equal(workdays('2026-08-06', '2026-09-24', H), 34);
+  assert.equal(workdays('2026-08-06', '2026-09-24', H) - 1, 33);
+});
+
+test('סיום שלב ויום עבודה הבא', () => {
+  assert.equal(endAfter('2026-11-12', 1), '2026-11-12');
+  assert.equal(endAfter('2026-11-12', 2), '2026-11-15');
+  assert.equal(nextWorkday('2026-11-12'), '2026-11-15');
+  assert.equal(endAfter('2026-11-13', 1), '2026-11-15');
+});
+
+test('אזורי צבע', () => {
+  const b1 = def('b1');
+  assert.equal(zone(b1, 2), 'ok'); assert.equal(zone(b1, 4), 'buf'); assert.equal(zone(b1, 5), 'over');
+  assert.equal(zone(def('e1'), 30), 'buf');            // בלי מקסימום
+  assert.equal(zone(def('e2'), 1), 'ok');              // מינימום 0 נחשב 1
+  assert.equal(zone(def('b7'), 1), 'ok'); assert.equal(zone(def('b7'), 2), 'over');
+});
+
+test('הבייסליין נשאר 9 עד 20 ימי עבודה בצד שלנו', () => {
+  // פרויקט ריק שנפתח היום: צד שלנו במינימום ובמקסימום.
+  const p = { start: '2026-11-15' };
+  const run = (mode) => {
+    const s = schedule(p, {}, [], mode, '2026-11-15');
+    const total = workdays(p.start, s.g3.end);
+    return total - ['c0', 'c1', 'e1'].reduce((n, id) => n + s[id].len, 0);
+  };
+  assert.equal(run('opt'), BASE_US[0]);
+  assert.equal(run('pes'), BASE_US[1]);
+});
+
+test('סיכום פרויקט חדש: במסלול, בלי ניצול מרווח', () => {
+  const s = summary({ start: '2026-11-15' }, {}, [], '2026-11-15');
+  assert.equal(s.used, 0); assert.equal(s.bufferLabel, 'במסלול'); assert.equal(s.closed, false);
+  assert.ok(s.closeLate > s.closeEarly);
+});
+
+test('שערים ותלויות', () => {
+  const st = { a1: { status: 'done' }, a2: { status: 'done' } };
+  assert.equal(canStart(def('b1'), st), false);
+  st.a3 = { status: 'done' };
+  assert.equal(canStart(def('b1'), st), true);
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']) st[id] = { status: 'done' };
+  assert.equal(gateState(def('g1'), st), 'ready');
+  assert.equal(canStart(def('b7'), st), false);        // השער עוד לא אושר
+  st.g1 = { approved_at: '2026-11-12' };
+  assert.equal(gateState(def('g1'), st), 'passed');
+  assert.equal(canStart(def('b7'), st), true);
+});
+
+test('הרשאות', () => {
+  const mgr = { role: 'manager', body: 'צוות היבוא' };
+  const sort = { role: 'member', body: 'מיון נפחי' };
+  const view = { role: 'viewer', body: 'הנהלה' };
+  assert.equal(canEdit(sort, def('b2'), {}), true);
+  assert.equal(canEdit(sort, def('b3'), {}), false);                       // תבל, לא שלו
+  assert.equal(canEdit(sort, def('b3'), { ball: 'מיון נפחי' }), true);     // הכדור אצלו
+  assert.equal(canEdit(sort, def('c0'), {}), false);                       // שלב לקוח
+  assert.equal(canEdit(sort, def('g2'), {}), false);                       // שער 2: מנהל בלבד
+  assert.equal(canEdit({ role: 'member', body: 'סחר מקוון' }, def('g1'), {}), true);
+  assert.equal(canEdit(mgr, def('c0'), {}), true);
+  assert.equal(canEdit(view, def('a1'), {}), false);
+});
+
+test('שלמות המיפוי', () => {
+  const ids = new Set(STEPS.map((s) => s.id));
+  assert.equal(STEPS.filter((s) => s.side !== 'gate').length, 20);
+  assert.equal(STEPS.filter((s) => s.side === 'gate').length, 3);
+  assert.equal(PAR.length, 6);
+  STEPS.forEach((s, i) => s.deps.forEach((d) => { assert.ok(ids.has(d)); assert.ok(STEPS.findIndex((x) => x.id === d) < i); }));
+});

@@ -1,0 +1,241 @@
+import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shared/model.js';
+import { summary, zone, elapsed, canStart, gateState, isComplete } from '/shared/calc.js';
+
+const S = { user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
+const app = document.getElementById('app');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (d) => (d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '');
+const days = (n) => (n === 1 ? 'יום עבודה אחד' : `${n} ימי עבודה`);
+const plan = (s) => (s.max == null ? `${days(s.min)} לפחות` : s.min === s.max ? (s.min === 0 ? 'באותו יום' : days(s.min)) : s.min === 0 ? `באותו יום, ועד ${days(s.max)}` : `בין ${s.min} ל־${s.max} ימי עבודה`);
+
+function toast(msg, err) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = ''), err ? 5000 : 2500);
+}
+
+async function call(method, path, body) {
+  const r = await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || 'שגיאה'), { status: r.status });
+  return j;
+}
+
+async function boot() {
+  try {
+    const b = await call('GET', '/bootstrap');
+    Object.assign(S, { user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
+    if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
+    if (S.pid) await loadProject(); else render();
+  } catch (e) {
+    if (e.status === 403) {
+      const me = await call('GET', '/me').catch(() => ({}));
+      app.innerHTML = `<div class="center"><h1>מעקב אינטגרציה</h1><p>הכתובת ${esc(me.email || '')} עוד לא רשומה במערכת.</p><p>פנה למנהל האינטגרציה כדי שיוסיף אותך.</p></div>`;
+    } else app.innerHTML = `<div class="center"><p>לא הצלחתי לטעון את המערכת. ${esc(e.message)}</p><button class="btn" onclick="location.reload()">ניסיון נוסף</button></div>`;
+  }
+}
+
+async function loadProject(quiet) {
+  try {
+    const d = await call('GET', '/projects/' + S.pid);
+    const changed = JSON.stringify(d) !== JSON.stringify(S.data);
+    S.data = d; S.holidays = d.holidays; S.today = d.today;
+    if (changed || !quiet) render();
+  } catch (e) { if (!quiet) toast(e.message, true); }
+}
+
+const st = () => S.data?.steps || {};
+const ballOf = (s) => st()[s.id]?.ball || s.body || 'מנהל האינטגרציה';
+const isMine = (s) => S.user.role === 'manager' ? (s.body === S.user.body || s.side === 'cust' || s.body === null) || ballOf(s) === S.user.body : s.body === S.user.body || ballOf(s) === S.user.body;
+
+// ---- תצוגה ----
+function render() {
+  const p = S.data?.project;
+  const mgr = S.user.role === 'manager';
+  const tabs = [['now', 'מה עושים עכשיו'], ['all', 'כל השלבים'], ['log', 'יומן'], ...(mgr ? [['admin', 'ניהול']] : [])];
+  if (!tabs.some(([k]) => k === S.tab)) S.tab = 'now';
+  app.innerHTML = `
+  <header class="top">
+    <h1>מעקב אינטגרציה</h1>
+    ${S.projects.length ? `<select id="proj" aria-label="בחירת פרויקט">${S.projects.map((x) => `<option value="${x.id}" ${x.id === S.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
+    <span class="spacer"></span>
+    <span class="chip">${esc(S.user.name || S.user.email)} · ${esc(S.user.body)} · ${ROLES[S.user.role]}</span>
+  </header>
+  <main>
+    ${p ? statusBar(p) : ''}
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join('')}</div>
+    ${!p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : viewAdmin()}
+  </main>`;
+}
+
+function statusBar(p) {
+  const sum = summary(p, st(), S.holidays, S.today);
+  const doing = STEPS.filter((s) => st()[s.id]?.status === 'doing');
+  const readyGate = STEPS.find((s) => s.side === 'gate' && gateState(s, st()) === 'ready');
+  const phase = sum.closed ? 'נסגר' : PHASES[(doing[0] || readyGate || STEPS.find((s) => !isComplete(s.id, st())) || STEPS[0]).phase];
+  const balls = [...new Set([...doing.map(ballOf), ...(readyGate ? [readyGate.body || 'מנהל האינטגרציה'] : [])])];
+  const close = sum.closed ? fmt(st().g3.approved_at) : sum.closeEarly === sum.closeLate ? fmt(sum.closeEarly) : `${fmt(sum.closeEarly)} עד ${fmt(sum.closeLate)}`;
+  const z = sum.pct < 50 ? 'ok' : sum.pct < 100 ? 'buf' : 'over';
+  return `<div class="statusbar">
+    <div class="tile"><div class="k">שלב בפרויקט</div><div class="v">${phase}</div><div class="s">נפתח ב־${fmt(p.start)}</div></div>
+    <div class="tile"><div class="k">הכדור אצל</div><div class="v">${sum.closed ? 'אין' : esc(balls.join(', ') || 'ממתין להתחלה')}</div></div>
+    <div class="tile"><div class="k">${sum.closed ? 'נסגר בתאריך' : 'צפי סגירה'}</div><div class="v">${close}</div></div>
+    <div class="tile"><div class="k">מרווח בצד שלנו</div><div class="v"><span class="badge ${z}">${sum.bufferLabel}</span></div><div class="s">נוצלו ${Math.min(sum.used, sum.span)} מתוך ${sum.span} ימי מרווח</div></div>
+  </div>`;
+}
+
+function card(s) {
+  const cur = st()[s.id] || {};
+  const status = cur.status || 'todo';
+  const el = elapsed(cur, S.holidays, S.today);
+  const z = status === 'doing' ? zone(s, Math.max(el, cur.exp || 0)) : '';
+  const edit = canEdit(S.user, s, cur);
+  const cust = s.side === 'cust';
+  const info = status === 'doing' ? `התחיל ב־${fmt(cur.start)} · פתוח ${days(el)} · תכנון: ${plan(s)}${cur.exp ? ` · צפוי להתארך ל־${days(cur.exp)}` : ''}` : `תכנון: ${plan(s)}`;
+  return `<div class="card ${cust ? 'cust' : z}" data-step="${s.id}">
+    <h3>${esc(s.name)}</h3>
+    <div class="meta">${esc(s.body)}${cust ? ' (מעדכן: מנהל האינטגרציה)' : ''} · הכדור אצל ${esc(ballOf(s))} · ${info}</div>
+    ${edit ? `<div class="row">
+      <button class="btn primary" data-act="${status === 'doing' ? 'finish' : 'start'}">${status === 'doing' ? 'סיום השלב היום' : 'התחלת השלב היום'}</button>
+      <label class="row">${status === 'doing' ? 'הסתיים' : 'התחיל'} בתאריך אחר: <input type="date" max="${S.today}" data-date="${status === 'doing' ? 'finish' : 'start'}"></label>
+    </div>
+    <details class="more"><summary>עוד פעולות</summary>
+      <div class="row"><input type="text" placeholder="${cust && status === 'doing' ? 'תיעוד פנייה ללקוח' : 'הערה ליומן'}" data-note><button class="btn small" data-act="note">שמירה</button></div>
+      <div class="row">העברת הכדור אל: <select data-ball>${[...BODIES, CUSTOMER].map((b) => `<option ${b === ballOf(s) ? 'selected' : ''}>${b}</option>`).join('')}</select><button class="btn small" data-act="ball">העברה</button></div>
+      ${status === 'doing' ? `<div class="row">השלב יתארך, סך הכול ימי עבודה: <input type="number" min="1" max="120" style="width:5rem" value="${cur.exp || ''}" data-exp><button class="btn small" data-act="exp">עדכון</button></div>
+      <div class="row"><button class="btn small" data-act="reset">החזרה ל"לא התחיל"</button></div>` : ''}
+    </details>` : `<div class="meta">רק ${esc(cust ? 'מנהל האינטגרציה' : s.body)} מעדכן את השלב הזה.</div>`}
+  </div>`;
+}
+
+function gateCard(s) {
+  const edit = canEdit(S.user, s, st()[s.id]);
+  return `<div class="card gate" data-step="${s.id}"><h3>${esc(s.name)}</h3>
+    <div class="meta">כל השלבים שלפני השער הושלמו. מאשר: ${esc(s.body || 'מנהל האינטגרציה')}</div>
+    ${edit ? `<div class="row"><button class="btn primary" data-act="approve">אישור השער היום</button><label class="row">אושר בתאריך אחר: <input type="date" max="${S.today}" data-date="approve"></label></div>` : ''}</div>`;
+}
+
+function viewNow() {
+  const f = (s) => !S.mine || isMine(s);
+  const gates = STEPS.filter((s) => s.side === 'gate' && gateState(s, st()) === 'ready');
+  const doing = STEPS.filter((s) => st()[s.id]?.status === 'doing');
+  const next = STEPS.filter((s) => canStart(s, st()));
+  const hidden = [...gates, ...doing, ...next].filter((s) => !f(s)).length;
+  const sec = (title, list, fn) => (list.filter(f).length ? `<h2>${title} · ${list.filter(f).length}</h2>${list.filter(f).map(fn).join('')}` : '');
+  const closed = !!st().g3?.approved_at;
+  const body = sec('שערים שממתינים לאישור', gates, gateCard) + sec('בתהליך', doing, card) + sec('אפשר להתחיל', next, card);
+  return `<div class="row" style="margin-bottom:.75rem"><label class="row"><input type="checkbox" id="mine" ${S.mine ? 'checked' : ''}> רק מה שנוגע לגוף שלי (${esc(S.user.body)})</label></div>
+    ${S.user.role !== 'viewer' ? `<div class="note row"><input type="text" id="qnote" placeholder="הערה כללית ליומן הפרויקט"><button class="btn" id="qsave">שמירה</button></div>` : ''}
+    ${closed ? '<p class="empty">האינטגרציה נסגרה.</p>' : body || '<p class="empty">אין כרגע פעולות פתוחות.</p>'}
+    ${hidden ? `<p class="empty">יש עוד ${hidden} פעולות פתוחות של גופים אחרים.</p>` : ''}`;
+}
+
+function viewAll() {
+  const lab = { todo: 'לא התחיל', doing: 'בתהליך', done: 'הושלם' };
+  let html = '<div class="tablewrap"><table><thead><tr><th>שלב</th><th>גוף</th><th>סטטוס</th><th>תאריכים</th><th>ימי עבודה</th><th>תכנון</th><th>הכדור</th><th>עודכן על ידי</th></tr></thead><tbody>';
+  PHASES.forEach((ph, i) => {
+    html += `<tr class="phase"><td colspan="8">${ph}</td></tr>`;
+    for (const s of STEPS.filter((x) => x.phase === i)) {
+      const cur = st()[s.id] || {};
+      if (s.side === 'gate') {
+        const g = gateState(s, st());
+        const can = canEdit(S.user, s, cur) && g === 'passed';
+        html += `<tr data-step="${s.id}"><td><b>${esc(s.name)}</b></td><td>${esc(s.body || 'מנהל האינטגרציה')}</td><td><span class="badge ${g === 'passed' ? 'ok' : g === 'ready' ? 'buf' : 'todo'}">${g === 'passed' ? 'אושר' : g === 'ready' ? 'ממתין לאישור' : 'עוד לא'}</span></td><td>${fmt(cur.approved_at)}</td><td></td><td></td><td></td><td>${esc(cur.approved_by || '')} ${can ? '<button class="btn small" data-act="unapprove">ביטול אישור</button>' : ''}</td></tr>`;
+        continue;
+      }
+      const status = cur.status || 'todo';
+      const el = elapsed(cur, S.holidays, S.today);
+      const z = el == null ? 'todo' : zone(s, el);
+      html += `<tr><td>${esc(s.name)}</td><td>${esc(s.body)}</td><td><span class="badge ${status === 'todo' ? 'todo' : s.side === 'cust' ? 'cust' : z}">${lab[status]}</span></td>
+        <td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${el ?? ''}</td><td>${plan(s)}</td><td>${status === 'done' ? '' : esc(ballOf(s))}</td><td>${esc(cur.updated_by || '')}</td></tr>`;
+    }
+  });
+  html += '</tbody></table></div><h2>משימות מקבילות, לא חוסמות את הנתיב</h2><div class="tablewrap"><table><thead><tr><th>משימה</th><th>גוף</th><th>סטטוס</th><th>תאריכים</th><th></th></tr></thead><tbody>';
+  for (const s of PAR) {
+    const cur = st()[s.id] || {};
+    const status = cur.status || 'todo';
+    const edit = canEdit(S.user, s, cur);
+    const btn = status === 'todo' ? ['start', 'התחלה'] : status === 'doing' ? ['finish', 'סיום'] : ['reset', 'פתיחה מחדש'];
+    html += `<tr data-step="${s.id}"><td>${esc(s.name)} ${s.tag ? `<span class="badge ${s.required ? 'req' : 'flex'}">${s.tag}</span>` : ''}</td><td>${esc(s.body)}</td><td><span class="badge ${status === 'done' ? 'ok' : status === 'doing' ? 'buf' : 'todo'}">${lab[status]}</span></td><td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${edit ? `<button class="btn small" data-act="${btn[0]}">${btn[1]}</button>` : ''}</td></tr>`;
+  }
+  return html + '</tbody></table></div>';
+}
+
+function viewLog() {
+  const name = (ref) => (ref === 'projlog' ? 'כללי' : def(ref)?.name || ref);
+  const rows = S.data.log.filter((l) => !S.logRef || l.ref === S.logRef);
+  const refs = [...new Set(S.data.log.map((l) => l.ref))];
+  return `<div class="row" style="margin-bottom:.5rem">סינון: <select id="logref"><option value="">כל הרשומות</option>${refs.map((r) => `<option value="${r}" ${r === S.logRef ? 'selected' : ''}>${esc(name(r))}</option>`).join('')}</select></div>
+    <div class="log">${rows.length ? `<ul>${rows.map((l) => `<li><div class="when">${fmt(l.d)} · ${esc(name(l.ref))} · ${esc(l.by || '')}</div><div>${esc(l.t)}</div></li>`).join('')}</ul>` : '<p class="empty">אין רשומות.</p>'}</div>`;
+}
+
+function viewAdmin() {
+  return `<h2>פרויקט חדש</h2>
+    <form class="inline" id="newproj"><label>שם הלקוח או הפרויקט<input type="text" name="name" required maxlength="80"></label><label>תאריך פתיחה<input type="date" name="start" required value="${S.today}"></label><button class="btn primary">פתיחה</button></form>
+    <h2>משתמשים</h2>
+    <p class="empty" style="padding:0">כניסה למערכת מותרת לכתובות בדומיין postil.com, ורק מי שרשום כאן רואה נתונים.</p>
+    <form class="inline" id="newuser"><label>מייל<input type="email" name="email" required dir="ltr"></label><label>שם<input type="text" name="name"></label>
+      <label>גוף<select name="body">${BODIES.map((b) => `<option>${b}</option>`).join('')}</select></label>
+      <label>תפקיד<select name="role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">הוספה או עדכון</button></form>
+    <div class="tablewrap"><table><thead><tr><th>מייל</th><th>שם</th><th>גוף</th><th>תפקיד</th><th></th></tr></thead><tbody>
+    ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}</td><td>${u.email === S.user.email ? '' : `<button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>`}</td></tr>`).join('')}</tbody></table></div>
+    <h2>ימי חג (משותף לכל הפרויקטים)</h2>
+    <form class="inline" id="newhol"><label>תאריך<input type="date" name="d" required></label><button class="btn">הוספה</button></form>
+    <div class="row">${S.holidays.map((d) => `<span class="chip">${fmt(d)} <button class="btn small" data-delhol="${d}" aria-label="הסרת ${fmt(d)}">הסרה</button></span>`).join('') || '<span class="empty">לא הוגדרו חגים.</span>'}</div>
+    ${S.data ? `<h2>מחיקת הפרויקט הנוכחי</h2><button class="btn" id="delproj">מחיקת "${esc(S.data.project.name)}"</button>` : ''}`;
+}
+
+// ---- פעולות ----
+async function act(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); await boot(); } catch (e) { toast(e.message, true); }
+}
+const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/steps/${sid}`, body), msg || 'נשמר');
+
+app.addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
+  const box = t.closest('[data-step]');
+  const a = t.dataset.act;
+  if (box && a) {
+    const sid = box.dataset.step;
+    if (a === 'note') { const v = box.querySelector('[data-note]').value.trim(); return v ? act(() => call('POST', `/projects/${S.pid}/log`, { ref: sid, t: v }), 'נרשם ביומן') : null; }
+    if (a === 'ball') return stepPost(sid, { action: 'ball', to: box.querySelector('[data-ball]').value }, 'הכדור הועבר');
+    if (a === 'exp') return stepPost(sid, { action: 'exp', days: box.querySelector('[data-exp]').value });
+    if ((a === 'reset' || a === 'unapprove') && !confirm('לבטל את הסטטוס של השלב הזה?')) return;
+    return stepPost(sid, { action: a });
+  }
+  if (t.id === 'qsave') { const v = document.getElementById('qnote').value.trim(); return v ? act(() => call('POST', `/projects/${S.pid}/log`, { ref: 'projlog', t: v }), 'נרשם ביומן') : null; }
+  if (t.dataset.deluser && confirm(`להסיר את ${t.dataset.deluser}?`)) return act(() => call('DELETE', '/users/' + encodeURIComponent(t.dataset.deluser)), 'הוסר');
+  if (t.dataset.delhol) return act(() => call('PUT', '/holidays', { holidays: S.holidays.filter((d) => d !== t.dataset.delhol) }), 'עודכן');
+  if (t.id === 'delproj' && confirm(`למחוק את הפרויקט "${S.data.project.name}" עם כל הנתונים שלו? אי אפשר לשחזר.`)) return act(async () => { await call('DELETE', '/projects/' + S.pid); S.pid = null; S.data = null; }, 'הפרויקט נמחק');
+});
+
+app.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.id === 'proj') { S.pid = t.value; localStorage.setItem('it.pid', S.pid); S.data = null; return loadProject(); }
+  if (t.id === 'mine') { S.mine = t.checked; localStorage.setItem('it.mine', S.mine ? '1' : '0'); return render(); }
+  if (t.id === 'logref') { S.logRef = t.value; return render(); }
+  if (t.dataset.date && t.value) return stepPost(t.closest('[data-step]').dataset.step, { action: t.dataset.date, date: t.value });
+});
+
+app.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  if (e.target.id === 'newproj') return act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; }, 'הפרויקט נפתח');
+  if (e.target.id === 'newuser') return act(() => call('POST', '/users', f), 'המשתמש נשמר');
+  if (e.target.id === 'newhol') return act(() => call('PUT', '/holidays', { holidays: [...S.holidays, f.d] }), 'עודכן');
+});
+
+app.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'qnote') document.getElementById('qsave').click();
+  if (e.target.dataset.note !== undefined) e.target.parentElement.querySelector('[data-act=note]').click();
+});
+
+// רענון שקט כל חצי דקה, רק כשלא מקלידים.
+setInterval(() => {
+  const a = document.activeElement;
+  if (S.pid && document.visibilityState === 'visible' && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]')) loadProject(true);
+}, 30000);
+
+boot();

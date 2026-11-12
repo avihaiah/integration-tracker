@@ -17,6 +17,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, step_id TEXT NOT NULL, grp TEXT NOT NULL, prev TEXT, after_at TEXT NOT NULL, label TEXT, email TEXT NOT NULL, undone INTEGER DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS history_user ON history (project_id, email, id)`,
   // תבנית מייל מוכנה לשלב: נושא, נוסח, וקבצים מספריית המסמכים.
+  `CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, name TEXT, body TEXT, tab TEXT, text TEXT NOT NULL, at TEXT NOT NULL, done INTEGER DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS templates (step_id TEXT PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL, file_ids TEXT NOT NULL, by TEXT, at TEXT NOT NULL)`,
 ];
 
@@ -25,7 +26,7 @@ async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
   // הוספת עמודות לגרסאות קודמות של המסד. שגיאת "עמודה קיימת" צפויה ומותרת.
-  for (const q of ['ALTER TABLE steps ADD COLUMN still_at TEXT', 'ALTER TABLE files ADD COLUMN return_body TEXT', 'ALTER TABLE files ADD COLUMN reply_to INTEGER', 'ALTER TABLE users ADD COLUMN guide_done INTEGER']) {
+  for (const q of ['ALTER TABLE steps ADD COLUMN still_at TEXT', 'ALTER TABLE files ADD COLUMN return_body TEXT', 'ALTER TABLE files ADD COLUMN reply_to INTEGER', 'ALTER TABLE users ADD COLUMN guide_done INTEGER', 'ALTER TABLE steps ADD COLUMN plan_min INTEGER', 'ALTER TABLE steps ADD COLUMN plan_max INTEGER', 'ALTER TABLE steps ADD COLUMN plan_start TEXT']) {
     try { await db.prepare(q).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
   }
   schemaReady = true;
@@ -96,13 +97,13 @@ const histStmt = (db, pid, sid, cur, user, at, grp, label) =>
     .bind(pid, sid, grp, cur && cur.step_id ? JSON.stringify(cur) : null, at, label, user.email);
 
 function saveStep(db, pid, sid, cur, patch, user, at = new Date().toISOString()) {
-  const n = { status: null, start: null, end: null, ball: null, exp: null, approved_at: null, approved_by: null, still_at: null, ...cur, ...patch };
+  const n = { status: null, start: null, end: null, ball: null, exp: null, approved_at: null, approved_by: null, still_at: null, plan_min: null, plan_max: null, plan_start: null, ...cur, ...patch };
   return db.prepare(
-    `INSERT INTO steps (project_id, step_id, status, start, end, ball, exp, approved_at, approved_by, still_at, updated_by, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO steps (project_id, step_id, status, start, end, ball, exp, approved_at, approved_by, still_at, plan_min, plan_max, plan_start, updated_by, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT (project_id, step_id) DO UPDATE SET status=excluded.status, start=excluded.start, end=excluded.end, ball=excluded.ball,
-       exp=excluded.exp, approved_at=excluded.approved_at, approved_by=excluded.approved_by, still_at=excluded.still_at, updated_by=excluded.updated_by, updated_at=excluded.updated_at`
-  ).bind(pid, sid, n.status, n.start, n.end, n.ball, n.exp, n.approved_at, n.approved_by, n.still_at, who(user), at);
+       exp=excluded.exp, approved_at=excluded.approved_at, approved_by=excluded.approved_by, still_at=excluded.still_at, plan_min=excluded.plan_min, plan_max=excluded.plan_max, plan_start=excluded.plan_start, updated_by=excluded.updated_by, updated_at=excluded.updated_at`
+  ).bind(pid, sid, n.status, n.start, n.end, n.ball, n.exp, n.approved_at, n.approved_by, n.still_at, n.plan_min, n.plan_max, n.plan_start, who(user), at);
 }
 
 // ---- פעולות על שלב ----
@@ -173,6 +174,22 @@ async function stepAction(env, user, pid, sid, body) {
       if (n !== null && (!Number.isInteger(n) || n < 1 || n > 120)) return fail(400, 'מספר ימים לא תקין');
       stmts.push(saveStep(env.DB, pid, sid, cur, { exp: n }, user, at));
       note(n ? `השלב יתארך: ${n} ימי עבודה בסך הכול` : 'צפי ההתארכות הוסר', 'exp');
+      break;
+    }
+    case 'plan': {
+      // שינוי ידני של התכנון לשלב עתידי: מינימום, מקסימום ו"לא לפני". מנהל האינטגרציה בלבד.
+      if (user.role !== 'manager') return fail(403, 'רק מנהל האינטגרציה משנה את התכנון');
+      if (d.side === 'gate' || par) return fail(400, 'אפשר לשנות תכנון רק לשלבים בנתיב');
+      if (cur.status === 'done') return fail(409, 'השלב כבר הושלם');
+      const num = (x) => (x === null || x === '' || x === undefined ? null : Number(x));
+      const mn = num(body.min), mx = num(body.max), ps = body.start || null;
+      for (const x of [mn, mx]) if (x !== null && (!Number.isInteger(x) || x < 0 || x > 90)) return fail(400, 'מספר ימים לא תקין');
+      const effMin = mn ?? d.min, effMax = mx ?? d.max;
+      if (effMax !== null && effMax < effMin) return fail(400, 'המקסימום קטן מהמינימום');
+      if (ps && (!isDate(ps) || ps < project.start)) return fail(400, 'תאריך לא תקין');
+      if (ps && cur.status === 'doing') return fail(409, 'השלב כבר התחיל, אי אפשר לדחות את ההתחלה');
+      stmts.push(saveStep(env.DB, pid, sid, cur, { plan_min: mn, plan_max: mx, plan_start: ps }, user, at));
+      note(mn === null && mx === null && !ps ? 'התכנון הוחזר לבייסליין' : `התכנון שונה: ${effMin} עד ${effMax ?? 'ללא מקסימום'} ימי עבודה${ps ? ', לא לפני ' + il(ps) : ''}`, 'plan');
       break;
     }
     case 'still':
@@ -378,9 +395,12 @@ async function api(request, env, url) {
     const mgmt = manager || user.role === 'viewer' || user.body === 'הנהלה';
     const allSteps = mgmt ? (await env.DB.prepare('SELECT * FROM steps').all()).results : [];
     const users = manager ? (await env.DB.prepare('SELECT * FROM users ORDER BY body, email').all()).results : [];
+    const contacts = (await env.DB.prepare('SELECT email, name, body FROM users ORDER BY body').all()).results;
+    const owner = !!env.ADMIN_EMAIL && user.email === env.ADMIN_EMAIL.toLowerCase();
+    const feedback = owner ? (await env.DB.prepare('SELECT * FROM feedback ORDER BY done, id DESC LIMIT 200').all()).results : null;
     const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
     const templates = (await env.DB.prepare('SELECT * FROM templates').all()).results.map((t) => ({ ...t, file_ids: JSON.parse(t.file_ids) }));
-    return json({ user, projects, allSteps, users, library, templates, holidays: await holidays(env.DB), today: todayIL() });
+    return json({ user, projects, allSteps, users, library, templates, contacts, feedback, holidays: await holidays(env.DB), today: todayIL() });
   }
 
   if (path === '/projects' && m === 'POST') {
@@ -447,6 +467,20 @@ async function api(request, env, url) {
         .bind(r[1], subject, text, JSON.stringify(ids), who(user), new Date().toISOString()).run();
       return json({ ok: true });
     }
+  }
+
+  // משוב על המערכת: כל משתמש שולח, רק בעל המערכת רואה.
+  if (path === '/feedback' && m === 'POST') {
+    const t = String(body.text || '').trim();
+    if (!t || t.length > 2000) return fail(400, 'משוב ריק או ארוך מדי');
+    await env.DB.prepare('INSERT INTO feedback (email, name, body, tab, text, at) VALUES (?,?,?,?,?,?)').bind(user.email, user.name, user.body, String(body.tab || '').slice(0, 20), t, new Date().toISOString()).run();
+    return json({ ok: true });
+  }
+  if ((r = path.match(/^\/feedback\/(\d+)$/))) {
+    if (!env.ADMIN_EMAIL || user.email !== env.ADMIN_EMAIL.toLowerCase()) return fail(403, 'אין הרשאה');
+    if (m === 'POST') await env.DB.prepare('UPDATE feedback SET done = ? WHERE id = ?').bind(body.done ? 1 : 0, Number(r[1])).run();
+    if (m === 'DELETE') await env.DB.prepare('DELETE FROM feedback WHERE id = ?').bind(Number(r[1])).run();
+    return json({ ok: true });
   }
 
   if (path === '/holidays' && m === 'PUT') {

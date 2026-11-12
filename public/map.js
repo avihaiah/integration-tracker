@@ -1,6 +1,6 @@
 // מפת הנתיב: מסלולים לפי גוף, ציר ימים קלנדריים מימין לשמאל. לפי התצוגה של כלי המעקב הקודם.
 import { STEPS, PAR, CUSTOMER, def } from '/shared/model.js';
-import { schedule, isWorkday, endAfter, nextWorkday } from '/shared/calc.js';
+import { schedule, isWorkday, endAfter, nextWorkday, eff } from '/shared/calc.js';
 
 const LANES = [CUSTOMER, 'צוות היבוא', 'סחר מקוון', 'שרשרת אספקה', 'שליחים', 'מיון נפחי', 'תבל', 'רשום', 'פוקוס', 'דיגיטל', 'מרכז מיון', 'כספים', 'BI', 'אבטחת מידע'];
 const C = { us: '#0e9f6e', cust: '#2f7cf6', bad: '#d93025', buf: '#f59e0b', flex: '#a855f7', par: '#94a0b4', gate: '#ec3013', today: '#ec3013', ink: '#201e1d', muted: '#77716f', faint: '#b5afad', line: '#eae7e7', line2: '#d7d3d3', lane: '#faf9f9', surf: '#ffffff' };
@@ -77,8 +77,9 @@ export function mapSvg(project, st, holidays, today) {
     if (free(q.b)) { q.b.push([left, right]); return 'b'; }
     q.a.push([left, right]); return 'a';
   };
-  for (const s of STEPS) {
-    const r = R[s.id], cur = st[s.id] || {}, lane = laneOf(s);
+  for (const s0 of STEPS) {
+    const cur = st[s0.id] || {}, s = eff(s0, cur), r = R[s.id], lane = laneOf(s);
+    const edited = cur.plan_min != null || cur.plan_max != null || !!cur.plan_start;
     if (s.side === 'gate') {
       const x = XL(col(r.end)), y = Y(lane) + 29;
       o.push(`<g data-map="${s.id}" style="cursor:pointer"><title>${esc(s.name)}</title><rect x="${x - 8}" y="${y - 8}" width="16" height="16" transform="rotate(45 ${x} ${y})" fill="${cur.approved_at ? C.gate : C.surf}" stroke="${C.gate}" stroke-width="2"/></g>`);
@@ -100,7 +101,7 @@ export function mapSvg(project, st, holidays, today) {
       if (status === 'doing') { const [x3, w3] = bar(r.start, r.end); g.push(`<rect x="${x3 - 1}" y="${y - 1}" width="${w3 + 2}" height="${hh + 2}" rx="6" fill="none" stroke="${C.ink}" stroke-width="1.6"/>`); }
     }
     o.push(`<g data-map="${s.id}" style="cursor:pointer"><title>${esc(s.name)} · ${r.len} ימי עבודה</title>${g.join('')}</g>`);
-    const lb = s.name + (status === 'done' ? ' ✓' : ''), pos = place(lane, right, lb.length * 6.6 + 6);
+    const lb = s.name + (status === 'done' ? ' ✓' : '') + (edited ? ' ✎' : ''), pos = place(lane, right, lb.length * 6.6 + 6);
     labels.push(T(right - 2, pos === 'a' ? y - 4 : y + hh + 19, lb, { 'font-weight': 700, 'paint-order': 'stroke', stroke: LANES.indexOf(lane) % 2 ? C.surf : C.lane, 'stroke-width': 3 }));
   }
   for (const c of veil) o.push(`<rect x="${XL(c)}" y="${TOP}" width="${PPD}" height="${body}" fill="${C.surf}" fill-opacity=".5" pointer-events="none"/>`);

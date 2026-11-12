@@ -1,8 +1,8 @@
 import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shared/model.js';
-import { schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
+import { eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
 import { mapSvg, MAP_LEGEND } from '/map.js';
 
-const S = { templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
+const S = { contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d) => (d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '');
@@ -25,7 +25,7 @@ async function call(method, path, body) {
 async function boot() {
   try {
     const b = await call('GET', '/bootstrap');
-    Object.assign(S, { templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
+    Object.assign(S, { contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
     if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
     if (S.pid) await loadProject(); else render();
     tourAuto();
@@ -47,6 +47,7 @@ async function loadProject(quiet) {
 }
 
 const st = () => S.data?.steps || {};
+const E = (s, steps = st()) => eff(s, steps[s.id]); // השלב עם התכנון המותאם לפרויקט
 const ballOf = (s) => st()[s.id]?.ball || s.body || 'מנהל האינטגרציה';
 const isMine = (s) => S.user.role === 'manager' ? (s.body === S.user.body || s.side === 'cust' || s.body === null) || ballOf(s) === S.user.body : s.body === S.user.body || ballOf(s) === S.user.body;
 
@@ -74,10 +75,16 @@ function render() {
   </header>
   <main class="${S.tab === 'map' ? 'wide' : ''}">
     ${p ? statusBar(p) : ''}
+    ${nudgeBar()}
     ${S.data?.undo ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}${k === 'now' && mineCount() ? `<span class="tabbadge">${mineCount()}</span>` : ''}</button>`).join('')}</div>
     ${S.tab === 'mgmt' ? viewMgmt() : S.tab === 'docs' ? viewDocs() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
   </main>`;
+  if (!document.getElementById('fb')) {
+    const d = document.createElement('div'); d.id = 'fb';
+    d.innerHTML = '<div id="fbbox" hidden><b>משהו לא ברור או לא עובד?</b><textarea id="fbtext" rows="4" maxlength="2000" placeholder="כמה מילים מספיקות"></textarea><button class="btn small primary" id="fbsend">שליחה</button></div><button id="fbopen" class="btn small">משוב</button>';
+    app.appendChild(d);
+  }
   document.title = (mineCount() ? `(${mineCount()}) ` : '') + 'מעקב אינטגרציה';
   tourPos();
 }
@@ -166,10 +173,10 @@ function card(s) {
   const cur = st()[s.id] || {};
   const status = cur.status || 'todo';
   const el = elapsed(cur, S.holidays, S.today);
-  const z = status === 'doing' ? zone(s, Math.max(el, cur.exp || 0)) : '';
+  const z = status === 'doing' ? zone(E(s), Math.max(el, cur.exp || 0)) : '';
   const edit = canEdit(S.user, s, cur);
   const cust = s.side === 'cust';
-  const info = status === 'doing' ? `התחיל ב־${fmt(cur.start)} · פתוח ${days(el)} · תכנון: ${plan(s)}${cur.exp ? ` · צפוי להתארך ל־${days(cur.exp)}` : ''}` : `תכנון: ${plan(s)}`;
+  const info = status === 'doing' ? `התחיל ב־${fmt(cur.start)} · פתוח ${days(el)} · תכנון: ${plan(E(s))}${cur.exp ? ` · צפוי להתארך ל־${days(cur.exp)}` : ''}` : `תכנון: ${plan(E(s))}${cur.plan_start ? ` · לא לפני ${fmt(cur.plan_start)}` : ''}`;
   return `<div class="card ${cust ? 'cust' : z} ${urgency(s).level === 2 ? 'urgent' : ''}" data-step="${s.id}">
     <h3>${esc(s.name)}</h3>
     <div class="meta">${esc(s.body)}${cust ? ' (מעדכן: מנהל האינטגרציה)' : ''} · הכדור אצל ${esc(ballOf(s))} · ${info}</div>
@@ -241,12 +248,56 @@ function viewDocs() {
     ${mgr ? `<div class="row" style="margin-bottom:.75rem">${upBtn('העלאת מסמכים', 'library', 'data-lib="1" multiple').replace('btn small', 'btn primary')}</div>` : ''}
     ${S.library.length ? `<div class="tablewrap"><table><thead><tr><th>מסמך</th><th>גודל</th><th>הועלה על ידי</th><th>תאריך</th><th></th></tr></thead><tbody>${S.library.map((f) => `<tr><td><a class="doc" href="/api/files/${f.id}">${esc(f.name)}</a></td><td>${kb(f.size)}</td><td>${esc(f.by || '')}</td><td>${fmt(f.at.slice(0, 10))}</td><td>${mgr ? `<button class="btn small" data-delfile="${f.id}" data-name="${esc(f.name)}">הסרה</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">עוד לא הועלו מסמכים.</p>'}`;
 }
+// פתיחת מייל מוכן. בחלונות קישור ארוך נחתך, ולכן נוסח ארוך מועתק ללוח והמייל נפתח עם הנושא בלבד.
+function openMail(to, subject, text) {
+  const limit = /Mac|iPhone|iPad/.test(navigator.platform) ? 12000 : 1500;
+  const head = `mailto:${to.map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(subject)}`;
+  if (encodeURIComponent(text).length > limit) {
+    navigator.clipboard.writeText(text).then(() => toast('הנוסח ארוך, ולכן הועתק. במייל שנפתח: הדבקה בגוף ההודעה'), () => toast('לא הצלחתי להעתיק את הנוסח', true));
+    location.href = head;
+  } else location.href = `${head}&body=${encodeURIComponent(text)}`;
+}
+const me1 = () => (S.user.name || '').trim().split(' ')[0];
+const bodyMails = (b) => S.contacts.filter((c) => c.body === b && c.email !== S.user.email).map((c) => c.email);
+// הודעה לגוף שמשהו מחכה אצלו.
+function nudgeMail(n) {
+  const p = S.data.project.name;
+  return { subject: `מעקב אינטגרציה, ${p}: ${n.what}`,
+    body: ['היי,', '', `באינטגרציה של ${p}: ${n.what}.`, `זה מחכה עכשיו לטיפול של ${n.body}.`, '', `לכניסה למערכת: ${location.origin}`, '', 'תודה,' + (me1() ? '\n' + me1() : '')].join('\n') };
+}
+// מה מחכה כרגע אצל גופים אחרים. משמש להשוואה לפני ואחרי פעולה.
+function waitingElsewhere() {
+  if (!S.data) return [];
+  const all = S.data.files || [], out = [];
+  for (const s of STEPS) {
+    const cur = st()[s.id] || {};
+    if (s.side === 'gate') { if (gateState(s, st()) === 'ready' && s.body) out.push({ key: 'g' + s.id, body: s.body, what: `"${s.name}" מוכן לאישור` }); continue; }
+    if (s.side === 'cust') continue;
+    if (cur.status === 'doing') out.push({ key: 'd' + s.id + (cur.ball || s.body), body: cur.ball || s.body, what: `הכדור בשלב "${s.name}" אצלכם` });
+    else if (canStart(s, st())) out.push({ key: 's' + s.id, body: s.body, what: `אפשר להתחיל את השלב "${s.name}"` });
+  }
+  for (const f of all) if (f.return_body && !all.some((x) => x.reply_to === f.id)) out.push({ key: 'f' + f.id, body: f.return_body, what: `הקובץ "${f.name}" ממתין למילוי` });
+  return out.filter((x) => x.body !== S.user.body);
+}
+function nudgeBar() {
+  if (!S.nudge.length) return '';
+  return `<div class="nudge"><b>עבר לטיפול של גוף אחר. לעדכן אותם?</b>${S.nudge.map((n, i) => `<div class="row"><span>${esc(n.body)}: ${esc(n.what)}</span>${bodyMails(n.body).length ? `<button class="btn small primary" data-nudge="${i}">הודעה ל${esc(n.body)} במייל</button>` : `<span class="when">אין עדיין משתמשים רשומים ב${esc(n.body)}</span>`}</div>`).join('')}<button class="btn small" id="nudgeclose">סגירה</button></div>`;
+}
+
 // ---- הזמנת משתמש במייל ----
 function inviteText(u) {
-  const first = (u.name || '').trim().split(' ')[0], me = (S.user.name || '').trim().split(' ')[0];
-  const what = u.role === 'viewer' ? 'במערכת רואים איפה כל אינטגרציה עומדת, מה נעשה ומה הצעד הבא.' : u.role === 'manager' ? 'במערכת רואים איפה כל אינטגרציה עומדת, ומעדכנים את השלבים של כל הגופים.' : `במערכת רואים איפה כל אינטגרציה עומדת, ומעדכנים את השלבים של ${u.body}.`;
+  const first = (u.name || '').trim().split(' ')[0];
+  const ask = u.role === 'viewer' ? ['מה יש שם בשבילך: מבט אחד על כל האינטגרציות, באיזה שלב כל אחת, מה מעכב ומתי היא צפויה להיסגר.']
+    : u.role === 'manager' ? ['מה אני מבקש ממך: לעדכן את השלבים תוך כדי העבודה, ולעזור לגופים האחרים להיכנס לעניינים.']
+    : [`מה אני מבקש ממך: כשמגיע שלב של ${u.body}, להיכנס ולסמן שהתחלתם, ולסמן שוב כשסיימתם. זה לוקח פחות מדקה.`];
   return { subject: 'הזמנה למערכת מעקב האינטגרציה',
-    body: [`היי${first ? ' ' + first : ''},`, '', `הוספתי אותך למערכת מעקב האינטגרציה, מטעם ${u.body}.`, what, '', 'איך נכנסים:', `1. פותחים את הקישור: ${location.origin}`, `2. מקלידים את המייל שלך: ${u.email}`, '3. מקבלים קוד למייל, מקלידים אותו ונכנסים. אין סיסמה.', '', 'תודה,' + (me ? '\n' + me : '')].join('\n') };
+    body: [`היי${first ? ' ' + first : ''},`, '',
+      `אנחנו מתחילים לעבוד עם מערכת חדשה למעקב אחרי אינטגרציות של לקוחות, והוספתי אותך אליה מטעם ${u.body}.`, '',
+      'הרעיון פשוט: במקום לרדוף אחד אחרי השני במיילים, כל גוף מסמן במערכת מתי התחיל ומתי סיים את החלק שלו, וכולם רואים איפה האינטגרציה עומדת ואצל מי היא מחכה.', '',
+      ...ask, '',
+      'איך נכנסים:', `1. פותחים את הקישור: ${location.origin}`, `2. מקלידים את המייל שלך: ${u.email}`, '3. מקבלים קוד למייל, מקלידים אותו ונכנסים. אין סיסמה, והכניסה נשמרת לחודש.', '',
+      'בכניסה הראשונה יש מדריך קצר שעובר על המערכת.', 'זו גרסת ניסיון. אם משהו לא ברור או לא עובד, יש לחצן משוב קטן בתחתית המסך, וכל הערה עוזרת.', '',
+      'תודה,' + (me1() ? '\n' + me1() : '')].join('\n') };
 }
 function custLine(s, cur, el) {
   if (s.side !== 'cust' || cur.status !== 'doing' || !(s.remind || []).some((n) => el >= n)) return '';
@@ -264,7 +315,7 @@ function stuckCard(s) {
   const cur = st()[s.id];
   const el = elapsed(cur, S.holidays, S.today);
   return `<div class="card over" data-step="${s.id}"><h3>${esc(s.name)}</h3>
-    <div class="meta">${esc(s.body)} · פתוח ${days(el)}, המקסימום ${days(Math.max(s.max, 1))}. מה המצב?</div>
+    <div class="meta">${esc(s.body)} · פתוח ${days(el)}, המקסימום ${days(Math.max(E(s).max, 1))}. מה המצב?</div>
     ${canEdit(S.user, s, cur) ? `<div class="row"><button class="btn" data-act="still">עדיין בתהליך</button><button class="btn primary" data-act="finish">הסתיים היום</button><label class="row">הסתיים בתאריך אחר: <input type="date" max="${S.today}" data-date="finish"></label></div>` : `<div class="meta">ממתין לעדכון של ${esc(s.body)}.</div>`}</div>`;
 }
 function riskBlock() {
@@ -282,7 +333,7 @@ function urgency(s) {
     return { level: w >= 2 ? 2 : w >= 1 ? 1 : 0, text: w ? `ממתין לאישור כבר ${days(w)}` : 'מוכן לאישור מהיום' };
   }
   if (status === 'doing') {
-    const el = elapsed(cur, S.holidays, S.today), z = zone(s, el);
+    const el = elapsed(cur, S.holidays, S.today), z = zone(E(s), el);
     return { level: z === 'over' ? 2 : z === 'buf' ? 1 : 0, text: z === 'over' ? `חורג מהמקסימום: פתוח ${days(el)}` : z === 'buf' ? `עבר את התכנון: פתוח ${days(el)}` : '' };
   }
   const since = s.deps.map((d) => st()[d]?.end || st()[d]?.approved_at).filter(Boolean).sort().pop() || S.data.project.start;
@@ -332,16 +383,45 @@ function viewNow() {
     ${restHtml ? `<h2 class="others">${viewer ? 'פתוח עכשיו בפרויקט' : 'אצל גופים אחרים'}</h2>${restHtml}` : viewer ? '<p class="empty">אין כרגע פעולות פתוחות.</p>' : ''}`}`;
 }
 
+// פס עליון במפת הנתיב: חמשת שלבי־העל על ציר אחד, ברוחב יחסי למשך, עם תאריכים ומצב.
+function mapStrip() {
+  const p = S.data.project, sum = summary(p, st(), S.holidays, S.today), R = sum.opt;
+  const planClose = schedule(p, {}, S.holidays, 'opt', p.start).g3.end;
+  const closeNow = sum.closed ? st().g3.approved_at : sum.closeEarly;
+  const delay = closeNow > planClose ? workdays(planClose, closeNow, S.holidays) - 1 : 0;
+  const d2 = (d) => `${Number(d.slice(8))}.${Number(d.slice(5, 7))}`;
+  const ph = PHASES.map((name, i) => {
+    const list = STEPS.filter((x) => x.phase === i), real = list.filter((x) => x.side !== 'gate');
+    const from = list.map((x) => R[x.id].start).sort()[0], to = list.map((x) => R[x.id].end).sort().pop();
+    const done = real.filter((x) => st()[x.id]?.status === 'done').length, gate = list.find((x) => x.side === 'gate');
+    const complete = done === real.length && (!gate || st()[gate.id]?.approved_at);
+    const started = real.some((x) => (st()[x.id]?.status || 'todo') !== 'todo');
+    return { name, from, to, len: Math.max(1, workdays(from, to, S.holidays)), done, n: real.length, state: complete ? 'done' : started ? 'cur' : 'todo', gate };
+  });
+  const firstOpen = ph.find((x) => x.state !== 'done'); if (firstOpen) firstOpen.state = 'cur'; // השלב הראשון שלא הושלם הוא הנוכחי
+  return `<div class="strip">
+    <div class="stripfacts"><div><span>נפתח</span><b>${fmt(p.start)}</b></div><div><span>${sum.closed ? 'נמשך' : 'היום'}</span><b>יום עבודה ${workdays(p.start, sum.closed ? closeNow : S.today, S.holidays)}</b></div><div><span>${sum.closed ? 'נסגר' : 'צפי סגירה'}</span><b>${fmt(closeNow)}</b></div><div><span>תכנון מקורי</span><b>${fmt(planClose)}</b></div><div class="${delay ? 'late' : 'fine'}"><span>מול התכנון</span><b>${delay ? `${days(delay)} מאוחר יותר` : 'בזמן'}</b></div></div>
+    <div class="stripbar">${ph.map((x) => `<div class="seg ${x.state}" style="flex:${x.len}"><div class="segbar"></div><b>${x.name}</b><span>${d2(x.from)} עד ${d2(x.to)}</span><span>${x.done} מתוך ${x.n} שלבים${x.gate ? ` · ${st()[x.gate.id]?.approved_at ? 'השער אושר' : 'שער בסוף'}` : ''}</span></div>`).join('')}</div></div>`;
+}
+function planForm() {
+  const s = def(S.planEdit), cur = st()[s.id] || {}, e = E(s);
+  return `<form class="planform" id="planform"><b>שינוי התכנון: ${esc(s.name)}</b><span class="when">${esc(s.body)} · בייסליין: ${plan(s)}</span>
+    <div class="row"><label>מינימום, ימי עבודה<input type="number" name="min" min="0" max="90" required value="${e.min}"></label><label>מקסימום, ימי עבודה<input type="number" name="max" min="0" max="90" value="${e.max ?? ''}" ${s.max == null ? 'placeholder="ללא"' : 'required'}></label>
+    ${(cur.status || 'todo') === 'todo' ? `<label>לא להתחיל לפני<input type="date" name="start" min="${S.data.project.start}" value="${cur.plan_start || ''}"></label>` : ''}</div>
+    <div class="row"><button class="btn primary">שמירה</button>${cur.plan_min != null || cur.plan_max != null || cur.plan_start ? '<button type="button" class="btn" id="planreset">החזרה לבייסליין</button>' : ''}<button type="button" class="btn" data-planedit="">ביטול</button></div>
+    <span class="when">השינוי חל רק על הפרויקט הזה. כל השלבים שאחריו זזים בהתאם, והקו הדק במפה ממשיך להראות את התכנון המקורי.</span></form>`;
+}
 function viewMap() {
-  return `<div class="panel"><div class="row legend"><b>מפת הנתיב</b>${MAP_LEGEND.map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}<span><i class="gate"></i>שער</span></div>
+  const mgr = S.user.role === 'manager';
+  return `${mapStrip()}<div class="panel"><div class="row legend"><b>מפת הנתיב</b>${MAP_LEGEND.map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}<span><i class="gate"></i>שער</span></div>
     <div class="mapwrap">${mapSvg(S.data.project, st(), S.holidays, S.today)}</div>
-    <div class="mapdetail" id="mapdetail">בחרו שלב במפה. הצפי מחושב לפי ימי התכנון, ושלב שמתארך בפועל דוחף קדימה את כל מה שאחריו.</div></div>`;
+    ${S.planEdit ? planForm() : `<div class="mapdetail" id="mapdetail">בחרו שלב במפה.${mgr ? ' לחיצה על שלב שעוד לא הושלם מאפשרת לשנות לו את הזמנים ואת המרווח.' : ''}</div>`}</div>`;
 }
 function mapDetail(id) {
   const s = def(id), cur = st()[id] || {}, lab = { todo: 'לא התחיל', doing: 'בתהליך', done: 'הושלם' };
   if (s.side === 'gate') return `<b>${esc(s.name)}</b> · מאשר: ${esc(s.body || 'מנהל האינטגרציה')} · ${cur.approved_at ? 'אושר ב־' + fmt(cur.approved_at) : 'עוד לא אושר'}`;
   const el = elapsed(cur, S.holidays, S.today);
-  return `<b>${esc(s.name)}</b> · ${esc(s.body)} · ${lab[cur.status || 'todo']}${el != null ? ' · ' + days(el) : ''}${s.min != null ? ' · תכנון: ' + plan(s) : ''}${cur.start ? ' · ' + fmt(cur.start) + (cur.end ? ' עד ' + fmt(cur.end) : '') : ''}`;
+  return `<b>${esc(s.name)}</b> · ${esc(s.body)} · ${lab[cur.status || 'todo']}${el != null ? ' · ' + days(el) : ''}${s.min != null ? ' · תכנון: ' + plan(E(s)) + (cur.plan_start ? ', לא לפני ' + fmt(cur.plan_start) : '') : ''}${cur.start ? ' · ' + fmt(cur.start) + (cur.end ? ' עד ' + fmt(cur.end) : '') : ''}`;
 }
 
 function viewAll() {
@@ -360,9 +440,9 @@ function viewAll() {
       }
       const status = cur.status || 'todo';
       const el = elapsed(cur, S.holidays, S.today);
-      const z = el == null ? 'todo' : zone(s, el);
+      const z = el == null ? 'todo' : zone(E(s), el);
       html += `<tr><td>${esc(s.name)}</td><td>${esc(s.body)}</td><td><span class="badge ${status === 'todo' ? 'todo' : s.side === 'cust' ? 'cust' : z}">${lab[status]}</span></td>
-        <td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${el ?? ''}</td><td>${plan(s)}</td><td>${status === 'done' ? '' : esc(ballOf(s))}</td><td>${esc(cur.updated_by || '')}</td><td>${filesOf(s.id, true)}</td></tr>`;
+        <td>${cur.start ? fmt(cur.start) : ''}${cur.end ? ' עד ' + fmt(cur.end) : ''}</td><td>${el ?? ''}</td><td>${plan(E(s))}${cur.plan_min != null || cur.plan_max != null || cur.plan_start ? ' <span class="badge flex">שונה</span>' : ''}</td><td>${status === 'done' ? '' : esc(ballOf(s))}</td><td>${esc(cur.updated_by || '')}</td><td>${filesOf(s.id, true)}</td></tr>`;
     }
   });
   html += '</tbody></table></div><h2>משימות מקבילות, לא חוסמות את הנתיב</h2><div class="tablewrap"><table><thead><tr><th>משימה</th><th>גוף</th><th>סטטוס</th><th>תאריכים</th><th></th><th>קבצים</th></tr></thead><tbody>';
@@ -469,7 +549,7 @@ function mgmtCard(r) {
   const s = r.sum, pct = Math.round((r.done / r.n) * 100), bufPct = Math.min(100, s.pct);
   const open = [
     ...r.gatesReady.map((g) => `<li><span class="badge buf">שער ממתין לאישור</span> ${esc(g.name)} · ${esc(g.body || 'מנהל האינטגרציה')}</li>`),
-    ...r.doing.map((d) => { const c = r.steps[d.id], el = elapsed(c, S.holidays, S.today), z = d.side === 'cust' ? 'cust' : zone(d, el); return `<li><span class="badge ${z}">${z === 'over' ? 'חורג' : z === 'buf' ? 'במרווח' : z === 'cust' ? 'אצל הלקוח' : 'בזמן'}</span> ${esc(d.name)} · הכדור אצל ${esc(c.ball || d.body)} · פתוח ${days(el)} (תכנון: ${plan(d)})</li>`; }),
+    ...r.doing.map((d) => { const c = r.steps[d.id], el = elapsed(c, S.holidays, S.today), z = d.side === 'cust' ? 'cust' : zone(E(d, r.steps), el); return `<li><span class="badge ${z}">${z === 'over' ? 'חורג' : z === 'buf' ? 'במרווח' : z === 'cust' ? 'אצל הלקוח' : 'בזמן'}</span> ${esc(d.name)} · הכדור אצל ${esc(c.ball || d.body)} · פתוח ${days(el)} (תכנון: ${plan(E(d, r.steps))})</li>`; }),
   ];
   return `<div class="mcard ${statusClass[r.status]}">
     <div class="mhead"><div><a href="#" data-open="${r.p.id}" class="mname">${esc(r.p.name)}</a><div class="when">נפתח ב־${fmt(r.p.start)} · ${s.closed ? 'נמשך' : 'יום עבודה'} ${r.total}${r.last ? ` · עדכון אחרון ${fmt(r.last.d)}, ${esc(r.last.by || '')}` : ''}</div></div><span class="badge big ${statusClass[r.status]}">${r.status}</span></div>
@@ -519,6 +599,8 @@ function viewAdmin() {
       <label>תפקיד<select name="role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">הוספה או עדכון</button></form>
     <div class="tablewrap"><table><thead><tr><th>מייל</th><th>שם</th><th>גוף</th><th>תפקיד</th><th></th></tr></thead><tbody>
     ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}</td><td>${u.email === S.user.email ? '' : `<a class="btn small" data-invite="${esc(u.email)}" href="#">שליחת הזמנה במייל</a> <button class="btn small" data-copyinvite="${esc(u.email)}">העתקת נוסח</button> <button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>`}</td></tr>`).join('')}</tbody></table></div>
+    ${S.feedback ? `<h2>משוב מהמשתמשים · ${S.feedback.filter((x) => !x.done).length} פתוחים</h2>
+    ${S.feedback.length ? `<div class="tablewrap"><table><thead><tr><th>תאריך</th><th>ממי</th><th>איפה</th><th>המשוב</th><th></th></tr></thead><tbody>${S.feedback.map((x) => `<tr class="${x.done ? 'fbdone' : ''}"><td>${fmt(x.at.slice(0, 10))}</td><td>${esc(x.name || x.email)}<div class="when">${esc(x.body || '')}</div></td><td>${esc(x.tab || '')}</td><td>${esc(x.text)}</td><td><button class="btn small" data-fbdone="${x.id}" data-v="${x.done ? 0 : 1}">${x.done ? 'פתיחה מחדש' : 'טופל'}</button> <button class="btn small" data-fbdel="${x.id}">מחיקה</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty" style="padding:0">עוד לא התקבל משוב.</p>'}` : ''}
     <h2>תבניות מייל לשלבים</h2>
     <p class="empty" style="padding:0">נוסח מייל מוכן שמופיע בכרטיס השלב, ונפתח בלחיצה כמייל חדש. אפשר לכתוב {פרויקט} בכל מקום שבו צריך להופיע שם הפרויקט.</p>
     ${S.templates.length ? `<div class="tablewrap"><table><thead><tr><th>שלב</th><th>נושא</th><th></th></tr></thead><tbody>${S.templates.map((t) => `<tr><td>${esc(def(t.step_id)?.name || t.step_id)}</td><td>${esc(t.subject)}</td><td><button class="btn small" data-tpledit="${t.step_id}">עריכה</button> <button class="btn small" data-tpldel="${t.step_id}">מחיקה</button></td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -535,7 +617,11 @@ function viewAdmin() {
 
 // ---- פעולות ----
 async function act(fn, okMsg) {
-  try { await fn(); if (okMsg) toast(okMsg); await boot(); } catch (e) { toast(e.message, true); }
+  const before = new Set(waitingElsewhere().map((x) => x.key)), pid = S.pid;
+  try {
+    await fn(); if (okMsg) toast(okMsg); await boot();
+    if (S.pid === pid && S.user.role !== 'viewer') { const fresh = waitingElsewhere().filter((x) => !before.has(x.key)); if (fresh.length) { S.nudge = fresh; render(); } }
+  } catch (e) { toast(e.message, true); }
 }
 const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/steps/${sid}`, body), msg || 'נשמר');
 
@@ -545,14 +631,7 @@ app.addEventListener('click', (e) => {
   if (t.dataset.mail) {
     const tp = tplOf(t.dataset.sid), subject = tplFill(tp.subject), text = tplFill(tp.body);
     if (t.dataset.mail === 'copy') return copy(text, 'הנוסח הועתק');
-    // קישור למייל מוגבל באורך. נוסח ארוך מועתק ללוח, והמייל נפתח עם הנושא בלבד.
-    // בחלונות קישור ארוך נחתך בסביבות 2,000 תווים. במק אפשר הרבה יותר.
-    const limit = /Mac|iPhone|iPad/.test(navigator.platform) ? 12000 : 1500;
-    if (encodeURIComponent(text).length > limit) {
-      navigator.clipboard.writeText(text).then(() => toast('הנוסח ארוך, ולכן הועתק. במייל שנפתח: הדבקה בגוף ההודעה'), () => toast('לא הצלחתי להעתיק. השתמשו ב"העתקת נוסח"', true));
-      location.href = `mailto:?subject=${encodeURIComponent(subject)}`;
-    } else location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
-    return;
+    return openMail([], subject, text);
   }
   if (t.dataset.tpledit !== undefined) { S.tplEdit = t.dataset.tpledit; return render(); }
   if (t.dataset.tpldel && confirm('למחוק את תבנית המייל של השלב הזה?')) return act(() => call('DELETE', '/templates/' + t.dataset.tpldel), 'התבנית נמחקה');
@@ -560,12 +639,17 @@ app.addEventListener('click', (e) => {
     e.preventDefault();
     const u = S.users.find((x) => x.email === (t.dataset.invite || t.dataset.copyinvite)), m = inviteText(u);
     if (t.dataset.copyinvite) return copy(m.body, 'נוסח ההזמנה הועתק');
-    location.href = `mailto:${encodeURIComponent(u.email)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
-    return;
+    return openMail([u.email], m.subject, m.body);
   }
   if (t.dataset.delfile) { if (confirm(`להסיר את הקובץ "${t.dataset.name}"?`)) act(() => call('DELETE', '/files/' + t.dataset.delfile), 'הקובץ הוסר'); return; }
   const mp = t.closest('[data-map]');
-  if (mp) { document.getElementById('mapdetail').innerHTML = mapDetail(mp.dataset.map); return; }
+  if (mp) {
+    const d = def(mp.dataset.map), c = st()[d.id] || {};
+    const can = S.user.role === 'manager' && d.side !== 'gate' && STEPS.includes(d) && c.status !== 'done';
+    if (S.planEdit) { S.planEdit = ''; render(); }
+    document.getElementById('mapdetail').innerHTML = mapDetail(d.id) + (can ? ` <button class="btn small" data-planedit="${d.id}">שינוי התכנון</button>` : '');
+    return;
+  }
   const box = t.closest('[data-step]');
   const a = t.dataset.act;
   if (box && a) {
@@ -583,6 +667,14 @@ app.addEventListener('click', (e) => {
   }
   if (t.dataset.dismiss) { S.dismissed.push(S.pid + ':' + t.dataset.dismiss); localStorage.setItem('it.dismiss', JSON.stringify(S.dismissed.slice(-200))); return render(); }
   if (t.dataset.open) { e.preventDefault(); S.pid = t.dataset.open; localStorage.setItem('it.pid', S.pid); S.tab = 'now'; S.data = null; S.retro = null; return loadProject(); }
+  if (t.dataset.nudge) { const n = S.nudge[Number(t.dataset.nudge)], m = nudgeMail(n); return openMail(bodyMails(n.body), m.subject, m.body); }
+  if (t.id === 'nudgeclose') { S.nudge = []; return render(); }
+  if (t.id === 'fbopen') { document.getElementById('fbbox').hidden = !document.getElementById('fbbox').hidden; if (!document.getElementById('fbbox').hidden) document.getElementById('fbtext').focus(); return; }
+  if (t.id === 'fbsend') { const v = document.getElementById('fbtext').value.trim(); if (!v) return; return call('POST', '/feedback', { text: v, tab: S.tab }).then(() => { toast('תודה, המשוב נשלח'); document.getElementById('fbtext').value = ''; document.getElementById('fbbox').hidden = true; }).catch((err) => toast(err.message, true)); }
+  if (t.dataset.fbdone) return act(() => call('POST', '/feedback/' + t.dataset.fbdone, { done: t.dataset.v === '1' }));
+  if (t.dataset.fbdel && confirm('למחוק את המשוב הזה?')) return act(() => call('DELETE', '/feedback/' + t.dataset.fbdel), 'נמחק');
+  if (t.dataset.planedit !== undefined) { S.planEdit = t.dataset.planedit; return render(); }
+  if (t.id === 'planreset') return act(async () => { await call('POST', `/projects/${S.pid}/steps/${S.planEdit}`, { action: 'plan', min: null, max: null, start: null }); S.planEdit = ''; }, 'התכנון הוחזר לבייסליין');
   if (t.id === 'openguide') return tourShow(0);
   if (t.id === 'undo') return act(() => call('POST', `/projects/${S.pid}/undo`, {}), 'הפעולה בוטלה');
   if (t.id === 'openretro') { S.retro = null; S.tab = 'retro'; return render(); }
@@ -615,7 +707,7 @@ app.addEventListener('change', (e) => {
       }
     }, t.dataset.reply ? 'הקובץ הוחזר' : list.length > 1 ? `${list.length} קבצים הועלו` : 'הקובץ צורף');
   }
-  if (t.id === 'proj') { S.pid = t.value; localStorage.setItem('it.pid', S.pid); S.data = null; S.retro = null; if (S.tab === 'retro') S.tab = 'all'; return loadProject(); }
+  if (t.id === 'proj') { S.pid = t.value; localStorage.setItem('it.pid', S.pid); S.data = null; S.retro = null; S.nudge = []; S.planEdit = ''; if (S.tab === 'retro') S.tab = 'all'; return loadProject(); }
   const rr = t.closest('[data-r]');
   if (rr && t.dataset.f) { const r = S.retro[rr.dataset.r]; r[t.dataset.f] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.f === 'approved' && t.checked && !r.approved_at) r.approved_at = S.today; return render(); }
   if (t.id === 'mine') { S.mine = t.checked; localStorage.setItem('it.mine', S.mine ? '1' : '0'); return render(); }
@@ -628,6 +720,7 @@ app.addEventListener('submit', (e) => {
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === 'newproj') return act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; }, 'הפרויקט נפתח');
   if (e.target.id === 'newuser') return act(() => call('POST', '/users', f), 'המשתמש נשמר');
+  if (e.target.id === 'planform') return act(async () => { await call('POST', `/projects/${S.pid}/steps/${S.planEdit}`, { action: 'plan', min: f.min, max: f.max, start: f.start || null }); S.planEdit = ''; }, 'התכנון עודכן');
   if (e.target.id === 'tplform') {
     return act(async () => { await call('PUT', '/templates/' + f.step, { subject: f.subject, body: f.body }); S.tplEdit = ''; }, 'התבנית נשמרה');
   }

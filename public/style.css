@@ -149,3 +149,22 @@ h2.others { margin-top: 2rem; color: var(--mute); }
 .mcols li { padding: .3rem 0; border-bottom: 1px solid var(--line); font-size: .93rem; }
 .mcols li.l3 { color: var(--over); font-weight: 600; } .mcols li.l2 { color: var(--buf); font-weight: 600; }
 @media (max-width: 600px) { .mphases { grid-template-columns: 1fr; } }
+#fb { position: fixed; bottom: .75rem; left: .75rem; z-index: 20; display: flex; flex-direction: column; align-items: flex-start; gap: .4rem; }
+#fbopen { opacity: .65; font-size: .82rem; } #fbopen:hover { opacity: 1; }
+#fbbox { background: var(--card); border-radius: 14px; box-shadow: 0 12px 34px rgba(45,43,43,.25); padding: .8rem; width: 280px; display: grid; gap: .5rem; }
+#fbbox[hidden] { display: none; } #fbbox textarea { width: 100%; }
+tr.fbdone td { opacity: .5; }
+.nudge { background: var(--cust-bg); border-radius: 14px; padding: .7rem 1rem; margin-bottom: 1rem; display: grid; gap: .4rem; }
+.nudge .row { justify-content: space-between; } .nudge #nudgeclose { justify-self: start; }
+.strip { background: var(--card); border-radius: 18px; box-shadow: var(--shadow-up); padding: 1rem 1.25rem; margin-bottom: 1rem; }
+.stripfacts { display: flex; gap: 1.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.stripfacts div { display: flex; flex-direction: column; } .stripfacts span { font-size: .82rem; color: var(--mute); } .stripfacts b { font-size: 1.1rem; }
+.stripfacts .late b { color: var(--over); } .stripfacts .fine b { color: var(--ok); }
+.stripbar { display: flex; gap: .35rem; }
+.seg { min-width: 92px; display: flex; flex-direction: column; font-size: .82rem; color: var(--mute); }
+.seg .segbar { height: 12px; border-radius: 999px; background: var(--line); margin-bottom: .4rem; }
+.seg.done .segbar { background: var(--ok); } .seg.cur .segbar { background: repeating-linear-gradient(135deg, var(--brand) 0 8px, #f7a08f 8px 16px); }
+.seg b { color: var(--ink); font-size: .95rem; } .seg.todo b { color: var(--mute); }
+.planform { background: var(--bg); border-radius: 12px; padding: .8rem 1rem; margin-top: .75rem; display: grid; gap: .5rem; }
+.planform label { display: flex; flex-direction: column; font-size: .85rem; color: var(--mute); gap: .15rem; } .planform input[type=number] { width: 8rem; }
+@media (max-width: 700px) { .stripbar { flex-direction: column; } }

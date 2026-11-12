@@ -133,3 +133,22 @@ test('השלמת תאריכים בהזנה בדיעבד', () => {
   assert.deepEqual([out.a2.start, out.a2.end], ['2026-11-01', '2026-11-02']);
   assert.equal(out.b1.start, '2026-11-03'); assert.equal(out.b1.end, undefined);
 });
+
+import { eff } from '../public/shared/calc.js';
+test('תכנון מותאם לפרויקט: מינימום, מקסימום ו"לא לפני"', () => {
+  const p = { start: '2026-11-15' };
+  const base = schedule(p, {}, [], 'opt', '2026-11-15');
+  // b1 מוארך ממינימום 2 ל-5: הסגירה נדחית ב-3 ימי עבודה
+  const st = { b1: { plan_min: 5, plan_max: 8 } };
+  const s2 = schedule(p, st, [], 'opt', '2026-11-15');
+  assert.equal(workdays(base.g3.end, s2.g3.end) - 1, 3);
+  assert.equal(eff(def('b1'), st.b1).max, 8);
+  assert.equal(zone(eff(def('b1'), st.b1), 5), 'ok');
+  assert.equal(zone(def('b1'), 5), 'over');
+  // "לא לפני": c2 לא מתחיל לפני התאריך שנקבע
+  const s3 = schedule(p, { c2: { plan_start: '2026-12-20' } }, [], 'opt', '2026-11-15');
+  assert.equal(s3.c2.start, '2026-12-20');
+  assert.ok(s3.g3.end > base.g3.end);
+  // בלי שינוי: זהה לבייסליין
+  assert.equal(eff(def('b1'), {}), def('b1'));
+});

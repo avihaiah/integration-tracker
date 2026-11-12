@@ -37,6 +37,13 @@ export function endAfter(start, len, holidays) {
   return d;
 }
 
+// תכנון מותאם לפרויקט: מנהל האינטגרציה יכול לשנות מינימום ומקסימום של שלב, ולקבוע "לא לפני".
+export function eff(stepDef, cur) {
+  if (!cur || (cur.plan_min == null && cur.plan_max == null)) return stepDef;
+  const min = cur.plan_min ?? stepDef.min;
+  return { ...stepDef, min, max: cur.plan_max ?? (stepDef.max == null ? null : Math.max(stepDef.max, min)) };
+}
+
 const maxDate = (...ds) => ds.filter(Boolean).sort().pop() || null;
 
 // מצב שער: 'passed' אם אושר, 'ready' אם כל התלויות הושלמו, אחרת 'waiting'.
@@ -61,8 +68,9 @@ export function canStart(stepDef, st) {
 // מחזיר לכל שלב {start, end, len}. "צפי ימים" (exp) שהוזן גובר על שני המצבים.
 export function schedule(project, st, holidays, mode, today) {
   const out = {};
-  for (const s of STEPS) {
-    const cur = st[s.id] || {};
+  for (const s0 of STEPS) {
+    const cur = st[s0.id] || {};
+    const s = eff(s0, cur);
     const depEnd = maxDate(...s.deps.map((d) => out[d].end)) || null;
     if (s.side === 'gate') {
       const end = cur.approved_at || maxDate(depEnd, today);
@@ -87,10 +95,10 @@ export function schedule(project, st, holidays, mode, today) {
       // לא התחיל: מוקדם ככל האפשר, אבל לא לפני היום.
       const base = depEnd ? nextWorkday(depEnd, holidays) : nextWorkday(project.start, holidays, true);
       if (plan === 0) {
-        const end = maxDate(depEnd || project.start, today);
+        const end = maxDate(depEnd || project.start, today, cur.plan_start);
         out[s.id] = { start: end, end, len: 0 };
       } else {
-        const start = nextWorkday(maxDate(base, today), holidays, true);
+        const start = nextWorkday(maxDate(base, today, cur.plan_start), holidays, true);
         out[s.id] = { start, end: endAfter(start, plan, holidays), len: plan };
       }
     }
@@ -145,6 +153,7 @@ export function quietDays(id, cur, log, holidays, today) {
 
 // שלב תקוע: בתהליך, עבר את המקסימום, ולא סומן "עדיין בתהליך" ביומיים האחרונים.
 export function isStuck(stepDef, cur, holidays, today) {
+  stepDef = eff(stepDef, cur);
   if (cur?.status !== 'doing' || stepDef.max == null) return false;
   if (workdays(cur.start, today, holidays) <= Math.max(stepDef.max, 1)) return false;
   return !(cur.still_at && workdays(cur.still_at, today, holidays) - 1 < 2);
@@ -152,6 +161,7 @@ export function isStuck(stepDef, cur, holidays, today) {
 
 // תזכורת: השלב בתהליך, עבר את המינימום, ויש לפחות 2 ימי שקט.
 export function needsReminder(stepDef, cur, log, holidays, today) {
+  stepDef = eff(stepDef, cur);
   if (cur?.status !== 'doing') return false;
   return workdays(cur.start, today, holidays) > stepDef.min && quietDays(stepDef.id, cur, log, holidays, today) >= 2;
 }
@@ -160,7 +170,8 @@ export function risks(project, st, holidays, today, log, sum) {
   sum = sum || summary(project, st, holidays, today);
   const out = [];
   const doing = STEPS.filter((s) => s.side !== 'gate' && st[s.id]?.status === 'doing');
-  for (const s of doing) {
+  for (const s0 of doing) {
+    const s = eff(s0, st[s0.id]);
     const el = workdays(st[s.id].start, today, holidays);
     const lim = s.max == null ? null : Math.max(s.max, 1);
     if (lim != null && el > lim) out.push({ id: 'over:' + s.id, level: 3, text: `"${s.name}" עבר את המקסימום: פתוח ${el} ימי עבודה, המקסימום ${lim}` });

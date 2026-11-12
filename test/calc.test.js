@@ -92,3 +92,44 @@ test('שלמות המיפוי', () => {
   assert.equal(PAR.length, 6);
   STEPS.forEach((s, i) => s.deps.forEach((d) => { assert.ok(ids.has(d)); assert.ok(STEPS.findIndex((x) => x.id === d) < i); }));
 });
+
+import { risks, isStuck, needsReminder, quietDays, projectStatus, autofill } from '../public/shared/calc.js';
+
+test('שלב תקוע, ימי שקט ותזכורת', () => {
+  const b1 = def('b1'); // 2 עד 4
+  const cur = { status: 'doing', start: '2026-11-01', updated_at: '2026-11-01T08:00:00Z' };
+  assert.equal(isStuck(b1, cur, [], '2026-11-04'), false);           // יום 4, בתוך המקסימום
+  assert.equal(isStuck(b1, cur, [], '2026-11-05'), true);            // יום 5
+  assert.equal(isStuck(b1, { ...cur, still_at: '2026-11-05' }, [], '2026-11-08'), false); // סומן לפני יום עבודה אחד
+  assert.equal(isStuck(b1, { ...cur, still_at: '2026-11-05' }, [], '2026-11-09'), true);
+  assert.equal(quietDays('b1', cur, [], [], '2026-11-04'), 3);
+  assert.equal(quietDays('b1', cur, [{ ref: 'b1', d: '2026-11-03', kind: 'note' }], [], '2026-11-04'), 1);
+  assert.equal(quietDays('b1', cur, [{ ref: 'b1', d: '2026-11-03', kind: 'ball' }], [], '2026-11-04'), 3); // כדור לא נספר
+  assert.equal(needsReminder(b1, cur, [], [], '2026-11-02'), false);  // עוד בתוך המינימום
+  assert.equal(needsReminder(b1, cur, [], [], '2026-11-04'), true);
+});
+
+test('סיכונים ומצב פרויקט', () => {
+  const p = { start: '2026-11-01' };
+  const done = (s, e) => ({ status: 'done', start: s, end: e });
+  const st = { a1: done('2026-11-01', '2026-11-01'), a2: done('2026-11-01', '2026-11-02'), a3: done('2026-11-01', '2026-11-02'),
+    b1: { status: 'doing', start: '2026-11-03', updated_at: '2026-11-03T08:00:00Z' } };
+  let r = risks(p, st, [], '2026-11-08', []);                          // יום 4 של b1: מגיע למקסימום
+  assert.ok(r.some((x) => x.id === 'near:b1'));
+  r = risks(p, st, [], '2026-11-09', []);                              // יום 5: עבר
+  assert.equal(r[0].id, 'over:b1'); assert.equal(r[0].level, 3);
+  assert.equal(projectStatus(summary(p, st, [], '2026-11-09'), r), 'בסיכון');
+  assert.equal(projectStatus(summary(p, {}, [], '2026-11-01'), []), 'במסלול');
+  // שער מוכן שלא אושר יום עבודה אחרי
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']) st[id] = done('2026-11-03', '2026-11-04');
+  assert.ok(risks(p, st, [], '2026-11-05', []).some((x) => x.id === 'gate:g1'));
+  assert.ok(!risks(p, st, [], '2026-11-04', []).some((x) => x.id === 'gate:g1'));
+});
+
+test('השלמת תאריכים בהזנה בדיעבד', () => {
+  const rows = { a1: { status: 'done' }, a2: { status: 'done' }, a3: { status: 'done' }, b1: { status: 'doing' } };
+  const out = autofill({ start: '2026-11-01' }, rows, []);
+  assert.deepEqual([out.a1.start, out.a1.end], ['2026-11-01', '2026-11-01']);
+  assert.deepEqual([out.a2.start, out.a2.end], ['2026-11-01', '2026-11-02']);
+  assert.equal(out.b1.start, '2026-11-03'); assert.equal(out.b1.end, undefined);
+});

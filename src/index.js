@@ -15,6 +15,8 @@ let schemaReady = false;
 async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
+  // הוספת עמודות לגרסאות קודמות של המסד. שגיאת "עמודה קיימת" צפויה ומותרת.
+  try { await db.prepare('ALTER TABLE steps ADD COLUMN still_at TEXT').run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
   schemaReady = true;
 }
 
@@ -78,13 +80,13 @@ const logStmt = (db, pid, ref, t, kind, user, d) =>
     .bind(pid, ref, d || todayIL(), t, kind || null, who(user), new Date().toISOString());
 
 function saveStep(db, pid, sid, cur, patch, user) {
-  const n = { status: null, start: null, end: null, ball: null, exp: null, approved_at: null, approved_by: null, ...cur, ...patch };
+  const n = { status: null, start: null, end: null, ball: null, exp: null, approved_at: null, approved_by: null, still_at: null, ...cur, ...patch };
   return db.prepare(
-    `INSERT INTO steps (project_id, step_id, status, start, end, ball, exp, approved_at, approved_by, updated_by, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO steps (project_id, step_id, status, start, end, ball, exp, approved_at, approved_by, still_at, updated_by, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT (project_id, step_id) DO UPDATE SET status=excluded.status, start=excluded.start, end=excluded.end, ball=excluded.ball,
-       exp=excluded.exp, approved_at=excluded.approved_at, approved_by=excluded.approved_by, updated_by=excluded.updated_by, updated_at=excluded.updated_at`
-  ).bind(pid, sid, n.status, n.start, n.end, n.ball, n.exp, n.approved_at, n.approved_by, who(user), new Date().toISOString());
+       exp=excluded.exp, approved_at=excluded.approved_at, approved_by=excluded.approved_by, still_at=excluded.still_at, updated_by=excluded.updated_by, updated_at=excluded.updated_at`
+  ).bind(pid, sid, n.status, n.start, n.end, n.ball, n.exp, n.approved_at, n.approved_by, n.still_at, who(user), new Date().toISOString());
 }
 
 // ---- פעולות על שלב ----
@@ -107,21 +109,21 @@ async function stepAction(env, user, pid, sid, body) {
     case 'start':
       if (d.side === 'gate') return fail(400, 'שער מאשרים, לא מתחילים');
       if (!par && !canStart(d, st)) return fail(409, 'אי אפשר להתחיל: שלב קודם או שער עוד לא הושלמו');
-      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'doing', start: date, end: null }, user));
+      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'doing', start: date, end: null, still_at: null }, user));
       note(`השלב התחיל (${date})`, 'status');
       break;
     case 'finish':
       if (d.side === 'gate') return fail(400, 'שער מאשרים, לא מסיימים');
       if (!par && (cur.status || 'todo') === 'todo' && !canStart(d, st)) return fail(409, 'אי אפשר לסיים: שלב קודם או שער עוד לא הושלמו');
       if (cur.start && date < cur.start) return fail(400, 'הסיום לפני ההתחלה');
-      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'done', start: cur.start || date, end: date }, user));
+      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'done', start: cur.start || date, end: date, still_at: null }, user));
       note(`השלב הסתיים (${date})`, 'status');
       break;
     case 'reset': {
       const after = STEPS.filter((s) => s.deps.includes(sid)).some((s) =>
         s.side === 'gate' ? st[s.id]?.approved_at : (st[s.id]?.status || 'todo') !== 'todo');
       if (after) return fail(409, 'אי אפשר להחזיר: שלב או שער שתלויים בו כבר התקדמו');
-      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'todo', start: null, end: null, exp: null }, user));
+      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'todo', start: null, end: null, exp: null, still_at: null }, user));
       note('השלב הוחזר ל"לא התחיל"', 'status');
       break;
     }
@@ -155,11 +157,66 @@ async function stepAction(env, user, pid, sid, body) {
       note(n ? `השלב יתארך: ${n} ימי עבודה בסך הכול` : 'צפי ההתארכות הוסר', 'exp');
       break;
     }
+    case 'still':
+      if (cur.status !== 'doing') return fail(400, 'השלב לא בתהליך');
+      stmts.push(saveStep(env.DB, pid, sid, cur, { still_at: today }, user));
+      note('נבדק: השלב עדיין בתהליך', 'check');
+      break;
     default:
       return fail(400, 'פעולה לא מוכרת');
   }
   await env.DB.batch(stmts);
   return json({ ok: true });
+}
+
+// ---- הזנה בדיעבד: עדכון של כמה שלבים יחד, עם בדיקת עקביות על התוצאה כולה ----
+async function retro(env, user, pid, body) {
+  const project = await env.DB.prepare('SELECT * FROM projects WHERE id = ?').bind(pid).first();
+  if (!project) return fail(404, 'פרויקט לא קיים');
+  const st = await loadSteps(env.DB, pid);
+  const today = todayIL();
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length || items.length > 40) return fail(400, 'אין שינויים לשמירה');
+  const next = { ...st };
+  const patches = [];
+  let earliest = project.start;
+  for (const it of items) {
+    const d = def(it.id);
+    if (!d) return fail(400, 'שלב לא קיים');
+    const cur = st[it.id] || {};
+    if (!canEdit(user, d, cur)) return fail(403, `אין לך הרשאה לעדכן את "${d.name}"`);
+    const ok = (x) => x == null || x === '' || (isDate(x) && x <= today);
+    let patch;
+    if (d.side === 'gate') {
+      if (!ok(it.approved_at)) return fail(400, `תאריך לא תקין ב"${d.name}"`);
+      patch = it.approved_at ? { approved_at: it.approved_at, approved_by: cur.approved_by || who(user) } : { approved_at: null, approved_by: null };
+    } else {
+      if (!['todo', 'doing', 'done'].includes(it.status) || !ok(it.start) || !ok(it.end)) return fail(400, `נתון לא תקין ב"${d.name}"`);
+      const start = it.start || null, end = it.end || null;
+      if (it.status === 'doing' && !start) return fail(400, `"${d.name}": שלב בתהליך צריך תאריך התחלה`);
+      if (start && end && end < start) return fail(400, `"${d.name}": הסיום לפני ההתחלה`);
+      patch = it.status === 'todo' ? { status: 'todo', start: null, end: null, exp: null, still_at: null }
+        : it.status === 'doing' ? { status: 'doing', start, end: null, still_at: null }
+        : { status: 'done', start: start || end, end, still_at: null };
+    }
+    for (const x of [patch.start, patch.end, patch.approved_at]) if (x && x < earliest) earliest = x;
+    next[it.id] = { ...cur, ...patch };
+    patches.push([it.id, cur, patch]);
+  }
+  // עקביות: שלב שהתחיל או שער שאושר דורשים שכל מה שלפניהם הושלם.
+  for (const s of STEPS) {
+    const c = next[s.id] || {};
+    const active = s.side === 'gate' ? !!c.approved_at : (c.status || 'todo') !== 'todo';
+    if (active && !s.deps.every((dep) => isComplete(dep, next))) return fail(409, `"${s.name}" לא יכול להתקדם לפני שהשלבים שלפניו הושלמו`);
+  }
+  const stmts = patches.map(([id, cur, patch]) => saveStep(env.DB, pid, id, cur, patch, user));
+  if (earliest < project.start) {
+    stmts.push(env.DB.prepare('UPDATE projects SET start = ? WHERE id = ?').bind(earliest, pid));
+    stmts.push(logStmt(env.DB, pid, 'projlog', `תאריך הפתיחה הוקדם ל־${earliest} בעקבות הזנה בדיעבד`, 'project', user));
+  }
+  stmts.push(logStmt(env.DB, pid, 'projlog', `הזנה בדיעבד: ${patches.length} שלבים עודכנו על ידי ${who(user)}`, 'retro', user));
+  await env.DB.batch(stmts);
+  return json({ ok: true, start: earliest });
 }
 
 // ---- ניתוב ----
@@ -221,9 +278,11 @@ async function api(request, env, url) {
     if (!t || t.length > 1000 || !ref) return fail(400, 'הערה ריקה או ארוכה מדי');
     const exists = await env.DB.prepare('SELECT 1 FROM projects WHERE id = ?').bind(r[1]).first();
     if (!exists) return fail(404, 'פרויקט לא קיים');
-    await logStmt(env.DB, r[1], ref, t, 'note', user).run();
+    await logStmt(env.DB, r[1], ref, t, body.kind === 'reminder' ? 'reminder' : 'note', user).run();
     return json({ ok: true });
   }
+
+  if ((r = path.match(/^\/projects\/([\w-]+)\/retro$/)) && m === 'POST') return retro(env, user, r[1], body);
 
   if (path === '/holidays' && m === 'PUT') {
     if (!manager) return fail(403, 'רק מנהל האינטגרציה מעדכן חגים');

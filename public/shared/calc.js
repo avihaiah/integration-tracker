@@ -131,3 +131,98 @@ export function summary(project, st, holidays, today = todayIL()) {
     ours, cust, used, span, pct, bufferLabel,
   };
 }
+
+// ---- שלב 2: ימי שקט, שלב תקוע, סיכונים, מצב פרויקט ----
+import { PAR } from './model.js';
+
+// ימי עבודה שעברו מאז האירוע האחרון בשלב: עדכון השלב או רשומת יומן (לא כולל כדור ושער).
+export function quietDays(id, cur, log, holidays, today) {
+  const notes = (log || []).filter((l) => l.ref === id && l.kind !== 'ball' && l.kind !== 'gate').map((l) => l.d);
+  const last = [cur?.updated_at?.slice(0, 10), ...notes].filter(Boolean).sort().pop();
+  if (!last || last > today) return 0;
+  return Math.max(0, workdays(last, today, holidays) - 1);
+}
+
+// שלב תקוע: בתהליך, עבר את המקסימום, ולא סומן "עדיין בתהליך" ביומיים האחרונים.
+export function isStuck(stepDef, cur, holidays, today) {
+  if (cur?.status !== 'doing' || stepDef.max == null) return false;
+  if (workdays(cur.start, today, holidays) <= Math.max(stepDef.max, 1)) return false;
+  return !(cur.still_at && workdays(cur.still_at, today, holidays) - 1 < 2);
+}
+
+// תזכורת: השלב בתהליך, עבר את המינימום, ויש לפחות 2 ימי שקט.
+export function needsReminder(stepDef, cur, log, holidays, today) {
+  if (cur?.status !== 'doing') return false;
+  return workdays(cur.start, today, holidays) > stepDef.min && quietDays(stepDef.id, cur, log, holidays, today) >= 2;
+}
+
+export function risks(project, st, holidays, today, log, sum) {
+  sum = sum || summary(project, st, holidays, today);
+  const out = [];
+  const doing = STEPS.filter((s) => s.side !== 'gate' && st[s.id]?.status === 'doing');
+  for (const s of doing) {
+    const el = workdays(st[s.id].start, today, holidays);
+    const lim = s.max == null ? null : Math.max(s.max, 1);
+    if (lim != null && el > lim) out.push({ id: 'over:' + s.id, level: 3, text: `"${s.name}" עבר את המקסימום: פתוח ${el} ימי עבודה, המקסימום ${lim}` });
+    else if (lim != null && el === lim && lim > Math.max(s.min, 1)) out.push({ id: 'near:' + s.id, level: 2, text: `"${s.name}" מגיע היום למקסימום (${lim} ימי עבודה)` });
+    if (s.side === 'cust') {
+      const q = quietDays(s.id, st[s.id], log, holidays, today);
+      if (q >= 3) out.push({ id: 'silent:' + s.id, level: 2, text: `"${s.name}": יום ${el} אצל הלקוח, ${q} ימי עבודה בלי עדכון` });
+    }
+  }
+  if (!sum.closed) {
+    const us = STEPS.filter((s) => s.side === 'us');
+    const total = us.reduce((n, s) => n + s.min, 0);
+    const got = us.reduce((n, s) => {
+      const c = st[s.id];
+      if (c?.status === 'done') return n + s.min;
+      if (c?.status === 'doing') return n + Math.min(workdays(c.start, today, holidays), s.min);
+      return n;
+    }, 0);
+    const progress = Math.round((got / total) * 100);
+    if (sum.pct >= 100) out.push({ id: 'burn:full', level: 3, text: 'המרווח בצד שלנו נוצל כולו' });
+    else if (sum.pct >= 30 && sum.pct - progress > 20) out.push({ id: 'burn', level: 2, text: `המרווח מנוצל מהר מההתקדמות: נוצלו ${sum.pct}% מהמרווח, והושלמו ${progress}% מהעבודה` });
+    for (const g of STEPS.filter((s) => s.side === 'gate' && gateState(s, st) === 'ready')) {
+      const last = g.deps.map((d) => st[d]?.end).filter(Boolean).sort().pop();
+      if (last && workdays(last, today, holidays) - 1 >= 1) out.push({ id: 'gate:' + g.id, level: 2, text: `"${g.name}" מוכן וממתין לאישור` });
+    }
+    const g3ready = gateState(STEPS.find((s) => s.id === CLOSE_GATE), st) === 'ready';
+    const left = workdays(today, sum.closeEarly, holidays);
+    for (const p of PAR.filter((x) => x.required && st[x.id]?.status !== 'done')) {
+      if (g3ready || left <= 5) out.push({ id: 'req:' + p.id, level: g3ready || left <= 2 ? 3 : 2, text: `משימת חובה פתוחה: "${p.name}". נותרו ${left} ימי עבודה עד הסגירה המוקדמת` });
+    }
+    const load = {};
+    for (const s of doing.filter((x) => x.side === 'us')) load[st[s.id].ball || s.body] = (load[st[s.id].ball || s.body] || 0) + 1;
+    for (const [b, n] of Object.entries(load)) if (n >= 3) out.push({ id: 'load:' + b, level: 1, text: `עומס: ${n} שלבים בתהליך אצל ${b}` });
+    const lim14 = new Date(Date.parse(today) + 14 * 86400000).toISOString().slice(0, 10);
+    const hol = holidays.filter((h) => h > today && h <= sum.closeLate && h <= lim14).sort()[0];
+    if (hol) out.push({ id: 'hol:' + hol, level: 1, text: `חג בתאריך ${hol.slice(8, 10)}.${hol.slice(5, 7)} לפני הסגירה הצפויה` });
+  }
+  return out.sort((a, b) => b.level - a.level);
+}
+
+// מצב פרויקט למבט ההנהלה.
+export function projectStatus(sum, riskList) {
+  if (sum.closed) return 'נסגר';
+  const top = riskList[0]?.level || 0;
+  if (sum.pct >= 100 || top >= 3) return 'בסיכון';
+  if (sum.pct >= 50 || top >= 2) return 'לשים לב';
+  return 'במסלול';
+}
+
+// השלמת תאריכים חסרים להזנה בדיעבד: התחלה ביום העבודה שאחרי הסיום של התלויות, משך לפי המינימום.
+export function autofill(project, rows, holidays) {
+  const out = {};
+  for (const s of STEPS) {
+    const r = { ...(rows[s.id] || {}) };
+    const depEnd = s.deps.map((d) => out[d]?.end || out[d]?.approved_at).filter(Boolean).sort().pop();
+    if (s.side === 'gate') {
+      if (r.approved && !r.approved_at && depEnd) r.approved_at = depEnd;
+    } else if (r.status === 'done' || r.status === 'doing') {
+      if (!r.start) r.start = depEnd ? (s.min === 0 ? depEnd : nextWorkday(depEnd, holidays)) : nextWorkday(project.start, holidays, true);
+      if (r.status === 'done' && !r.end) r.end = s.min > 0 ? endAfter(r.start, s.min, holidays) : r.start;
+    }
+    out[s.id] = r;
+  }
+  return out;
+}

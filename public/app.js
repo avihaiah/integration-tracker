@@ -1,5 +1,6 @@
 import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shared/model.js';
 import { summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
+import { mapSvg, MAP_LEGEND } from '/map.js';
 
 const S = { allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
@@ -52,20 +53,20 @@ const isMine = (s) => S.user.role === 'manager' ? (s.body === S.user.body || s.s
 function render() {
   const p = S.data?.project;
   const mgr = S.user.role === 'manager';
-  const tabs = [['now', 'מה עושים עכשיו'], ['all', 'כל השלבים'], ['log', 'יומן'], ['mgmt', 'מבט הנהלה'], ...(mgr ? [['admin', 'ניהול']] : [])];
+  const tabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן'], ['mgmt', 'מבט הנהלה'], ...(mgr ? [['admin', 'ניהול']] : [])];
   if (S.tab !== 'retro' && !tabs.some(([k]) => k === S.tab)) S.tab = 'now';
   if (S.tab === 'retro' && !p) S.tab = 'now';
   app.innerHTML = `
   <header class="top">
-    <h1>מעקב אינטגרציה</h1>
+    <img class="logo" src="/logo.png" alt="דואר ישראל"><h1>מעקב אינטגרציה</h1>
     ${S.projects.length ? `<select id="proj" aria-label="בחירת פרויקט">${S.projects.map((x) => `<option value="${x.id}" ${x.id === S.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
     <span class="spacer"></span>
     <span class="chip">${esc(S.user.name || S.user.email)} · ${esc(S.user.body)} · ${ROLES[S.user.role]}</span>
   </header>
-  <main>
+  <main class="${S.tab === 'map' ? 'wide' : ''}">
     ${p ? statusBar(p) : ''}
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join('')}</div>
-    ${S.tab === 'mgmt' ? viewMgmt() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
+    ${S.tab === 'mgmt' ? viewMgmt() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
   </main>`;
 }
 
@@ -157,6 +158,18 @@ function viewNow() {
     ${S.user.role !== 'viewer' ? `<div class="note row"><input type="text" id="qnote" placeholder="הערה כללית ליומן הפרויקט"><button class="btn" id="qsave">שמירה</button></div>` : ''}
     ${closed ? '<p class="empty">האינטגרציה נסגרה.</p>' : body || '<p class="empty">אין כרגע פעולות פתוחות.</p>'}
     ${hidden ? `<p class="empty">יש עוד ${hidden} פעולות פתוחות של גופים אחרים.</p>` : ''}`;
+}
+
+function viewMap() {
+  return `<div class="panel"><div class="row legend"><b>מפת הנתיב</b>${MAP_LEGEND.map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}<span><i class="gate"></i>שער</span></div>
+    <div class="mapwrap">${mapSvg(S.data.project, st(), S.holidays, S.today)}</div>
+    <div class="mapdetail" id="mapdetail">בחרו שלב במפה. הצפי מחושב לפי ימי התכנון, ושלב שמתארך בפועל דוחף קדימה את כל מה שאחריו.</div></div>`;
+}
+function mapDetail(id) {
+  const s = def(id), cur = st()[id] || {}, lab = { todo: 'לא התחיל', doing: 'בתהליך', done: 'הושלם' };
+  if (s.side === 'gate') return `<b>${esc(s.name)}</b> · מאשר: ${esc(s.body || 'מנהל האינטגרציה')} · ${cur.approved_at ? 'אושר ב־' + fmt(cur.approved_at) : 'עוד לא אושר'}`;
+  const el = elapsed(cur, S.holidays, S.today);
+  return `<b>${esc(s.name)}</b> · ${esc(s.body)} · ${lab[cur.status || 'todo']}${el != null ? ' · ' + days(el) : ''}${s.min != null ? ' · תכנון: ' + plan(s) : ''}${cur.start ? ' · ' + fmt(cur.start) + (cur.end ? ' עד ' + fmt(cur.end) : '') : ''}`;
 }
 
 function viewAll() {
@@ -309,6 +322,8 @@ const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/
 app.addEventListener('click', (e) => {
   const t = e.target;
   if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
+  const mp = t.closest('[data-map]');
+  if (mp) { document.getElementById('mapdetail').innerHTML = mapDetail(mp.dataset.map); return; }
   const box = t.closest('[data-step]');
   const a = t.dataset.act;
   if (box && a) {

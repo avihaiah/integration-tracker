@@ -400,7 +400,7 @@ async function api(request, env, url) {
     const feedback = owner ? (await env.DB.prepare('SELECT * FROM feedback ORDER BY done, id DESC LIMIT 200').all()).results : null;
     const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
     const templates = (await env.DB.prepare('SELECT * FROM templates').all()).results.map((t) => ({ ...t, file_ids: JSON.parse(t.file_ids) }));
-    return json({ user, projects, allSteps, users, library, templates, contacts, feedback, holidays: await holidays(env.DB), today: todayIL() });
+    return json({ user, projects, allSteps, users, library, templates, contacts, feedback, sysadmin: owner, holidays: await holidays(env.DB), today: todayIL() });
   }
 
   if (path === '/projects' && m === 'POST') {

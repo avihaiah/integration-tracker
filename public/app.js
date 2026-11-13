@@ -2,7 +2,7 @@ import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shar
 import { eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
 import { mapSvg, MAP_LEGEND } from '/map.js';
 
-const S = { contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
+const S = { sysadmin: false, real: null, viewAs: JSON.parse(sessionStorage.getItem('it.viewas') || 'null'), side: localStorage.getItem('it.side') || 'full', contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d) => (d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '');
@@ -16,6 +16,7 @@ function toast(msg, err) {
 }
 
 async function call(method, path, body) {
+  if (S.viewAs && method !== 'GET') throw new Error('במצב "צפייה בתור" רק רואים, לא מבצעים פעולות');
   const r = await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'שגיאה'), { status: r.status });
@@ -26,6 +27,8 @@ async function boot() {
   try {
     const b = await call('GET', '/bootstrap');
     Object.assign(S, { contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
+    S.sysadmin = !!b.sysadmin; S.real = b.user; S.allReal = b.allSteps; S.usersReal = b.users; S.fbReal = b.feedback;
+    applyView();
     if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
     if (S.pid) await loadProject(); else render();
     tourAuto();
@@ -36,6 +39,36 @@ async function boot() {
     } else app.innerHTML = `<div class="center"><p>לא הצלחתי לטעון את המערכת. ${esc(e.message)}</p><button class="btn" onclick="location.reload()">ניסיון נוסף</button></div>`;
   }
 }
+
+// מנהל המערכת יכול לראות את המערכת כפי שרואה אותה כל סוג משתמש. צפייה בלבד: פעולות חסומות.
+function applyView() {
+  if (!S.sysadmin || !S.viewAs) { S.viewAs = null; S.user = S.real; S.allSteps = S.allReal; S.users = S.usersReal; S.feedback = S.fbReal; return; }
+  S.user = { email: '(תצוגה)', name: null, role: S.viewAs.role, body: S.viewAs.body, guide_done: 1 };
+  const mg = S.viewAs.role === 'manager' || S.viewAs.role === 'viewer' || S.viewAs.body === 'הנהלה';
+  S.allSteps = mg ? S.allReal : []; S.users = S.viewAs.role === 'manager' ? S.usersReal : []; S.feedback = null; S.nudge = [];
+}
+function setView(v) {
+  S.viewAs = v; v ? sessionStorage.setItem('it.viewas', JSON.stringify(v)) : sessionStorage.removeItem('it.viewas');
+  applyView(); S.retro = null; S.planEdit = ''; if (S.tab === 'retro') S.tab = 'now'; render();
+}
+function viewBar() {
+  if (!S.sysadmin) return '';
+  const v = S.viewAs, roleOpt = [['manager', 'מנהל אינטגרציה'], ['member', 'חבר צוות'], ['viewer', 'הנהלה, צפייה בלבד']];
+  return `<div class="viewbar ${v ? 'on' : ''}">${ICON.eye}<span><b>מנהל מערכת</b>${v ? ' · כך רואה את המערכת:' : ' · לראות את המערכת בתור:'}</span>
+    <label>תפקיד <select id="varole">${v ? '' : '<option value="">בחירה</option>'}${roleOpt.map(([k, l]) => `<option value="${k}" ${v?.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label>גוף <select id="vabody">${BODIES.map((b) => `<option ${(v?.body || 'תבל') === b ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
+    ${v ? '<span class="vanote">צפייה בלבד, שום פעולה לא נשמרת</span><span style="flex:1"></span><button class="btn small" id="vaoff">חזרה לתצוגה שלי</button>' : ''}</div>`;
+}
+const svg = (d) => `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON = {
+  now: svg('<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>'), map: svg('<path d="M4 6h9M8 12h12M4 18h7"/>'),
+  all: svg('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'), log: svg('<path d="M6 4h10a2 2 0 0 1 2 2v14H8a2 2 0 0 1-2-2z"/><path d="M10 9h5M10 13h5"/>'),
+  mgmt: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'), docs: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  admin: svg('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>'),
+  eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/>'), fold: svg('<path d="M9 6l6 6-6 6"/>'),
+};
+const PROJECT_TABS = ['now', 'map', 'all', 'log', 'retro'];
 
 async function loadProject(quiet) {
   try {
@@ -65,21 +98,31 @@ function render() {
   const tabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן'], ...(canMgmt() ? [['mgmt', 'מבט הנהלה']] : []), ['docs', 'מסמכים'], ...(mgr ? [['admin', 'ניהול']] : [])];
   if (S.tab !== 'retro' && !tabs.some(([k]) => k === S.tab)) S.tab = 'now';
   if (S.tab === 'retro' && !p) S.tab = 'now';
-  app.innerHTML = `
-  <header class="top">
-    <img class="logo" src="/logo.png" alt="דואר ישראל"><h1>מעקב אינטגרציה</h1>
-    ${S.projects.length ? `<select id="proj" aria-label="בחירת פרויקט">${S.projects.map((x) => `<option value="${x.id}" ${x.id === S.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
-    <span class="spacer"></span>
-    <button class="btn small" id="openguide">מדריך</button>
-    <span class="chip">${esc(S.user.name || S.user.email)} · ${esc(S.user.body)} · ${ROLES[S.user.role]}</span>
-  </header>
-  <main class="${S.tab === 'map' ? 'wide' : ''}">
-    ${p ? statusBar(p) : ''}
-    ${nudgeBar()}
-    ${S.data?.undo ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
-    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}${k === 'now' && mineCount() ? `<span class="tabbadge">${mineCount()}</span>` : ''}</button>`).join('')}</div>
+  const titles = Object.fromEntries(tabs); titles.retro = 'הזנה בדיעבד';
+  const inProject = PROJECT_TABS.includes(S.tab);
+  const link = ([k, l]) => `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span>${k === 'now' && mineCount() ? `<span class="tabbadge">${mineCount()}</span>` : ''}</button>`;
+  const group = (title, keys) => { const list = tabs.filter(([k]) => keys.includes(k)); return list.length ? `<div class="navgroup">${title}</div>${list.map(link).join('')}` : ''; };
+  const who = S.viewAs ? `תצוגה בתור ${ROLES[S.user.role]}` : esc(S.user.name || S.user.email);
+  app.innerHTML = `<div class="shell ${S.side === 'rail' ? 'rail' : ''}">
+  <nav class="side" aria-label="תפריט ראשי">
+    <div class="brand"><img class="logo" src="/logo.png" alt="דואר ישראל"><b class="lbl">מעקב אינטגרציה</b></div>
+    ${S.projects.length ? `<label class="projpick"><span class="lbl">פרויקט</span><select id="proj" aria-label="בחירת פרויקט">${S.projects.map((x) => `<option value="${x.id}" ${x.id === S.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+    ${group('בפרויקט הזה', ['now', 'map', 'all', 'log'])}${group('כל הפרויקטים', ['mgmt', 'docs'])}${group('מערכת', ['admin'])}
+    <span class="grow"></span>
+    <button class="navlink" id="openguide" title="מדריך">${ICON.help}<span class="lbl">מדריך</span></button>
+    <button class="navlink" id="sidefold" title="${S.side === 'rail' ? 'הרחבת התפריט' : 'כיווץ התפריט'}" aria-expanded="${S.side !== 'rail'}"><span class="foldic">${ICON.fold}</span><span class="lbl">כיווץ התפריט</span></button>
+    <div class="me" title="${who} · ${esc(S.user.body)}"><span class="avatar">${esc((S.user.name || S.user.body || '?').trim()[0])}</span><span class="lbl"><b>${who}</b><span>${S.sysadmin && !S.viewAs ? 'מנהל מערכת · ' : ''}${esc(S.user.body)}${S.viewAs ? '' : ' · ' + ROLES[S.user.role]}</span></span></div>
+  </nav>
+  <div class="page">
+    ${viewBar()}
+    <main class="${S.tab === 'map' ? 'wide' : ''}">
+    <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject && p ? `<span>${esc(p.name)}</span>` : ''}</div>
+    ${inProject && p ? statusBar(p) : ''}
+    ${inProject ? nudgeBar() : ''}
+    ${inProject && S.data?.undo && !S.viewAs ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
     ${S.tab === 'mgmt' ? viewMgmt() : S.tab === 'docs' ? viewDocs() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
-  </main>`;
+    </main>
+  </div></div>`;
   if (!document.getElementById('fb')) {
     const d = document.createElement('div'); d.id = 'fb';
     d.innerHTML = '<div id="fbbox" hidden><b>משהו לא ברור או לא עובד?</b><textarea id="fbtext" rows="4" maxlength="2000" placeholder="כמה מילים מספיקות"></textarea><button class="btn small primary" id="fbsend">שליחה</button></div><button id="fbopen" class="btn small">משוב</button>';
@@ -99,6 +142,7 @@ function tourSteps() {
   return [
     { title: 'ברוכים הבאים למעקב האינטגרציה', text: `המערכת מראה איפה כל אינטגרציה של לקוח עומדת, מה כבר נעשה, מה הצעד הבא ואצל מי הוא. נכנסת בתור ${ROLES[r]}, מטעם ${body}. המדריך לוקח כדקה.` },
     { tab: 'now', sel: '.statusbar', title: 'תמונת המצב', text: 'ארבעה נתונים שתמיד מופיעים למעלה: באיזה שלב הפרויקט, אצל מי הכדור, מתי צפויה הסגירה, וכמה מהמרווח שלנו כבר נוצל.' },
+    { tab: 'now', sel: '.side', title: 'התפריט', text: 'מכאן עוברים בין העמודים. למעלה בוחרים פרויקט, ומתחתיו העמודים של אותו פרויקט. אפשר לכווץ את התפריט לפס צר בלחיצה על "כיווץ התפריט".' },
     { tab: 'now', sel: '[data-tab=now]', title: 'מה עושים עכשיו', text: now },
     { tab: 'now', sel: '[data-tab=now]', title: 'הכדור', text: '"הכדור" הוא מי שצריך לעשות את הצעד הבא. כברירת מחדל הוא אצל הגוף שאחראי על השלב. אם ממתינים למישהו אחר, מעבירים אליו את הכדור דרך "עוד פעולות", וההעברה נרשמת ביומן.' },
     { tab: 'map', sel: '[data-tab=map]', title: 'מפת הנתיב', text: 'כל הפרויקט בתמונה אחת: מסלול לכל גוף, ציר זמן, וקו מקווקו שמסמן את היום. ירוק הוא בזמן, כתום בתוך המרווח, אדום מעבר למקסימום. מעוין הוא שער: נקודת אישור שבלעדיה לא ממשיכים הלאה.' },
@@ -148,7 +192,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && T.i >= 0) tourClose(); });
 addEventListener('resize', tourPos);
 function tourAuto() {
-  if (T.shown || S.user.guide_done) return;
+  if (T.shown || S.viewAs || S.user.guide_done) return;
   T.shown = true; tourShow(0);
 }
 
@@ -627,7 +671,11 @@ const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/
 
 app.addEventListener('click', (e) => {
   const t = e.target;
-  if (t.dataset.tab) { S.tab = t.dataset.tab; localStorage.setItem('it.tab', S.tab); return render(); }
+  const nav = t.closest('[data-tab]');
+  if (nav) { S.tab = nav.dataset.tab; localStorage.setItem('it.tab', S.tab); render(); document.querySelector('.page')?.scrollTo?.(0, 0); return; }
+  if (t.closest('#sidefold')) { S.side = S.side === 'rail' ? 'full' : 'rail'; localStorage.setItem('it.side', S.side); return render(); }
+  if (t.id === 'vaoff') return setView(null);
+  if (t.closest('#openguide')) return tourShow(0);
   if (t.dataset.mail) {
     const tp = tplOf(t.dataset.sid), subject = tplFill(tp.subject), text = tplFill(tp.body);
     if (t.dataset.mail === 'copy') return copy(text, 'הנוסח הועתק');
@@ -696,6 +744,7 @@ app.addEventListener('change', (e) => {
     if (!list.length) return;
     const big = list.find((f) => f.size > 10 * 1024 * 1024);
     if (big) return toast(`"${big.name}" גדול מדי. הגודל המרבי הוא 10MB`, true);
+    if (S.viewAs) return toast('במצב "צפייה בתור" רק רואים, לא מבצעים פעולות', true);
     toast(list.length > 1 ? `מעלה ${list.length} קבצים...` : 'מעלה את הקובץ...');
     return act(async () => {
       for (const f of list) {
@@ -707,6 +756,7 @@ app.addEventListener('change', (e) => {
       }
     }, t.dataset.reply ? 'הקובץ הוחזר' : list.length > 1 ? `${list.length} קבצים הועלו` : 'הקובץ צורף');
   }
+  if (t.id === 'varole' || t.id === 'vabody') { const role = document.getElementById('varole').value; return role ? setView({ role, body: role === 'viewer' ? 'הנהלה' : document.getElementById('vabody').value }) : null; }
   if (t.id === 'proj') { S.pid = t.value; localStorage.setItem('it.pid', S.pid); S.data = null; S.retro = null; S.nudge = []; S.planEdit = ''; if (S.tab === 'retro') S.tab = 'all'; return loadProject(); }
   const rr = t.closest('[data-r]');
   if (rr && t.dataset.f) { const r = S.retro[rr.dataset.r]; r[t.dataset.f] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.f === 'approved' && t.checked && !r.approved_at) r.approved_at = S.today; return render(); }

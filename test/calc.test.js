@@ -62,7 +62,7 @@ test('שערים ותלויות', () => {
   assert.equal(canStart(def('b1'), st), false);
   st.a3 = { status: 'done' };
   assert.equal(canStart(def('b1'), st), true);
-  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5']) st[id] = { status: 'done' };
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']) st[id] = { status: 'done' };
   assert.equal(gateState(def('g1'), st), 'ready');
   assert.equal(canStart(def('c0'), st), false);        // השער עוד לא אושר
   st.g1 = { approved_at: '2026-11-12' };
@@ -86,7 +86,7 @@ test('הרשאות', () => {
 
 test('שלמות המיפוי', () => {
   const ids = new Set(STEPS.map((s) => s.id));
-  assert.equal(STEPS.filter((s) => s.side !== 'gate').length, 20);
+  assert.equal(STEPS.filter((s) => s.side !== 'gate').length, 21);
   assert.equal(STEPS.filter((s) => s.side === 'gate').length, 3);
   assert.equal(PAR.length, 5);
   STEPS.forEach((s, i) => s.deps.forEach((d) => { assert.ok(ids.has(d)); assert.ok(STEPS.findIndex((x) => x.id === d) < i); }));
@@ -120,7 +120,7 @@ test('סיכונים ומצב פרויקט', () => {
   assert.equal(projectStatus(summary(p, st, [], '2026-11-09'), r), 'בסיכון');
   assert.equal(projectStatus(summary(p, {}, [], '2026-11-01'), []), 'במסלול');
   // שער מוכן שלא אושר יום עבודה אחרי
-  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5']) st[id] = done('2026-11-03', '2026-11-04');
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']) st[id] = done('2026-11-03', '2026-11-04');
   assert.ok(risks(p, st, [], '2026-11-05', []).some((x) => x.id === 'gate:g1'));
   assert.ok(!risks(p, st, [], '2026-11-04', []).some((x) => x.id === 'gate:g1'));
 });

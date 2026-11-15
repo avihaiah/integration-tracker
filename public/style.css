@@ -333,7 +333,7 @@ tr.fbdone td { opacity: .5; }
 .ptcur { display: flex; flex-direction: column; } .ptcur b { font-size: 1.05rem; }
 .seg5 { display: flex; gap: 4px; } .seg5 i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); } .seg5 i.done { background: var(--ok); } .seg5 i.cur { background: var(--brand); }
 .ptile.closed .seg5 i { background: #d7d3d3; } .ptile.closed .seg5 i.done { background: var(--ok); }
-.ptfoot { display: flex; align-items: center; border-top: 1px solid var(--line); padding-top: .7rem; } .ptile.closed .ptfoot { border-color: #d7d3d3; }
+.ptfoot { display: flex; align-items: center; border-top: 1px solid var(--line); padding-top: .7rem; margin-top: auto; } .ptile.closed .ptfoot { border-color: #d7d3d3; }
 .go { margin-inline-start: auto; font-weight: 700; color: #ae1800; display: inline-flex; align-items: center; gap: .2rem; }
 .badge.hot { background: var(--over); color: #fff; }
 

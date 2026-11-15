@@ -114,7 +114,13 @@ function syncUrl() {
 window.addEventListener('popstate', () => {
   const h = readHash() || { tab: 'home', drawer: '' };
   S.tab = h.tab; S.drawer = h.drawer || ''; S.retro = null; sessionStorage.setItem('it.tab', S.tab);
-  if (h.pid && h.pid !== S.pid && S.projects.some((x) => x.id === h.pid)) { S.pid = h.pid; localStorage.setItem('it.pid', S.pid); S.data = null; S.nudge = []; S.planEdit = ''; return loadProject(); }
+  // הטעינה הראשונה עוד רצה: רק שומרים לאן ללכת, והיא תפתח את המסך הנכון כשתסתיים.
+  if (!S.user) { if (h.pid) S.pid = h.pid; return; }
+  if (h.pid && h.pid !== S.pid) {
+    // קישור לפרויקט שלא קיים: מסך הבית, לא פרויקט אחר.
+    if (!S.projects.some((x) => x.id === h.pid)) { S.tab = 'home'; S.drawer = ''; return render(); }
+    S.pid = h.pid; localStorage.setItem('it.pid', S.pid); S.data = null; S.nudge = []; S.planEdit = ''; return loadProject();
+  }
   render();
 });
 

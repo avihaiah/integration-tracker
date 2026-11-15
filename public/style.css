@@ -391,3 +391,5 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 .parchip { border: 0; background: var(--bg); border-radius: 999px; font: inherit; font-size: .85rem; color: inherit; padding: .3rem .8rem; min-height: 36px; display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; } .parchip:hover { background: var(--line); }
 @media (prefers-reduced-motion: reduce) { .segctl::before, .ptile, .tb, .mapbody, .parbtn svg { transition: none; animation: none; } }
 @media (max-width: 820px) { .side .projbox { display: none; } .pagehead .segctl, .headbtn { margin-inline-start: 0; } .segctl { width: 100%; } .wrow .btn { display: none; } .backlink { font-size: .72rem; } }
+
+.logobtn { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; display: block; align-self: flex-start; border-radius: 8px; } .logobtn:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; } .shell.rail .logobtn { align-self: center; }

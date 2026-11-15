@@ -31,7 +31,7 @@ document.addEventListener('click', (e) => {
   call('POST', `/projects/${S.pid}/undo`, {}).then(() => { toast('הפעולה בוטלה'); return boot(); }).catch((err) => toast(err.message, true));
 });
 async function call(method, path, body) {
-  if (S.viewAs && method !== 'GET') throw new Error('במצב "צפייה בתור" רק רואים, לא מבצעים פעולות');
+  if (S.viewAs && method !== 'GET' && path !== '/feedback') throw new Error('במצב "צפייה בתור" רק רואים, לא מבצעים פעולות');
   const r = await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'שגיאה'), { status: r.status });
@@ -134,9 +134,11 @@ function render() {
        <div class="projbox" title="${esc(p.name)}"><span>נמצאים בפרויקט</span><b>${esc(p.name)}</b></div>${ptabs.map(link).join('')}`
     : `<div class="navgroup">כל הפרויקטים</div>${htabs.slice(0, 2).map(link).join('')}${mgr ? `<div class="navgroup">מערכת</div>${link(htabs[2])}` : ''}`;
   const seg = S.tab === 'map' ? `<div class="segctl" role="group" aria-label="תצוגת המפה" data-v="${S.mapView}"><button data-mapview="time" aria-pressed="${S.mapView === 'time'}">${ICON.time}ציר זמן</button><button data-mapview="phase" aria-pressed="${S.mapView === 'phase'}">${ICON.cols}לפי שלבים</button></div>` : '';
+  // לחיצה על הלוגו: מי שמורשה לניהול מגיע לעמוד הניהול, כל השאר למסך הבית.
+  const logoBtn = `<button class="logobtn" data-tab="${mgr ? 'admin' : 'home'}" title="${mgr ? 'ניהול' : 'כל הפרויקטים'}" aria-label="${mgr ? 'מעבר לעמוד הניהול' : 'מעבר למסך הבית'}"><img class="logo" src="/logo.png" alt="דואר ישראל"></button>`;
   app.innerHTML = `<div class="shell ${S.side === 'rail' ? 'rail' : ''}">
   <nav class="side" aria-label="תפריט ראשי">
-    <div class="brand"><img class="logo" src="/logo.png" alt="דואר ישראל"><b class="lbl">מעקב אינטגרציה</b></div>
+    <div class="brand">${logoBtn}<b class="lbl">מעקב אינטגרציה</b></div>
     ${menu}
     <span class="grow"></span>
     <button class="navlink" id="openguide" title="מדריך">${ICON.help}<span class="lbl">מדריך</span></button>
@@ -144,7 +146,7 @@ function render() {
     <div class="me" title="${who} · ${esc(S.user.body)}"><span class="avatar">${esc((S.user.name || S.user.body || '?').trim()[0])}</span><span class="lbl"><b>${who}</b><span>${S.sysadmin && !S.viewAs ? 'מנהל מערכת · ' : ''}${esc(S.user.body)}${S.viewAs ? '' : ' · ' + ROLES[S.user.role]}</span></span></div>
   </nav>
   <div class="page">
-    <header class="mtop"><img class="logo" src="/logo.png" alt="דואר ישראל"><b class="mproj">${inProject ? esc(p.name) : 'מעקב אינטגרציה'}</b><button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
+    <header class="mtop">${logoBtn}<b class="mproj">${inProject ? esc(p.name) : 'מעקב אינטגרציה'}</b><button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
     ${viewBar()}
     <main class="${S.tab === 'map' || S.tab === 'home' ? 'wide' : ''}">
     <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject ? `<span>${esc(p.name)}</span>` : S.tab === 'home' && S.projects.length ? '<span>בחרו פרויקט כדי להיכנס אליו. בפנים רואים רק את מה ששייך לו.</span>' : ''}${seg}${S.tab === 'home' && mgr ? '<button class="btn primary headbtn" data-tab="admin">פרויקט חדש</button>' : ''}</div>

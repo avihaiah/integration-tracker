@@ -52,7 +52,7 @@ async function call(method, path, body) {
 async function boot() {
   try {
     const b = await call('GET', '/bootstrap');
-    Object.assign(S, { contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, pending: b.pending || [], users: b.users, holidays: b.holidays, today: b.today });
+    Object.assign(S, { adminEmail: b.adminEmail, contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, pending: b.pending || [], users: b.users, holidays: b.holidays, today: b.today });
     S.sysadmin = !!b.sysadmin; S.real = b.user; S.allReal = b.allSteps; S.usersReal = b.users; S.fbReal = b.feedback;
     applyView();
     // פרויקט שלא קיים (נמחק, או קישור ישן): חוזרים למסך הבית במקום לפתוח פרויקט אחר.
@@ -62,7 +62,7 @@ async function boot() {
   } catch (e) {
     if (e.status === 403) {
       const me = await call('GET', '/me').catch(() => ({}));
-      app.innerHTML = `<div class="center"><h1>מעקב אינטגרציה</h1><p>הכתובת ${esc(me.email || '')} עוד לא רשומה במערכת.</p><p>פנה למנהל האינטגרציה כדי שיוסיף אותך.</p></div>`;
+      app.innerHTML = `<div class="center"><h1>מעקב אינטגרציה</h1>${me.waiting ? `<p>הכתובת ${esc(me.email || '')} נרשמה, והיא ממתינה לאישור של מנהל המערכת.</p><p>אחרי האישור אפשר יהיה להיכנס. אין צורך להירשם שוב.</p>` : `<p>הכתובת ${esc(me.email || '')} עוד לא רשומה במערכת.</p><p>פנה למנהל האינטגרציה כדי שיוסיף אותך.</p>`}</div>`;
     } else app.innerHTML = `<div class="center"><p>לא הצלחתי לטעון את המערכת. ${esc(e.message)}</p><button class="btn" onclick="location.reload()">ניסיון נוסף</button></div>`;
   }
 }
@@ -97,6 +97,9 @@ const ICON = {
 };
 const SHORT = { home: 'פרויקטים', now: 'עכשיו', map: 'מפה', all: 'שלבים', log: 'יומן', mgmt: 'הנהלה', docs: 'מסמכים', admin: 'ניהול' };
 const PROJECT_TABS = ['now', 'map', 'all', 'log', 'retro'];
+// רוחב פנוי לציר הזמן של מפת הנתיב: רוחב העמוד פחות עמודת שמות הגופים והריפוד של הכרטיס.
+const mapWidth = () => Math.max(320, (document.querySelector('.page main')?.clientWidth || innerWidth - (S.side === 'rail' ? 90 : 270)) - 128 - 66);
+let rsz; window.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (S.tab === 'map' && S.mapView === 'time' && S.data) render(); }, 150); });
 // ---- כתובת לכל מסך: "אחורה" בדפדפן עובד, ואפשר לשלוח קישור לפרויקט או לשלב מסוים ----
 const hashOf = () => { const t = S.tab === 'retro' ? 'all' : S.tab; return PROJECT_TABS.includes(t) && S.pid ? `#/p/${S.pid}/${t}${S.drawer ? '/' + S.drawer : ''}` : `#/${t === 'home' ? '' : t}`; };
 function readHash() {
@@ -180,7 +183,7 @@ function render() {
   // שתי רמות: "כל הפרויקטים" (מסך הבית, מסמכים, ניהול) ו"בתוך פרויקט", שבה התפריט מציג רק את הפרויקט.
   const inProject = PROJECT_TABS.includes(S.tab);
   const nWait = waitingAll().filter((w) => !w.cust).length, nMine = inProject ? mineCount() : 0;
-  const link = ([k, l]) => { const n = k === 'now' ? nMine : k === 'home' ? nWait : 0; return `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${n ? `<span class="tabbadge">${n}</span>` : ''}</button>`; };
+  const link = ([k, l]) => { const n = k === 'now' ? nMine : k === 'home' ? nWait : k === 'admin' && S.sysadmin && !S.viewAs ? S.users.filter((u) => u.pending).length : 0; return `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${n ? `<span class="tabbadge">${n}</span>` : ''}</button>`; };
   const who = S.viewAs ? `בתור ${ROLES[S.user.role]}` : esc(S.user.name || S.user.email);
   const menu = inProject
     ? `<button class="navlink backlink" data-tab="home" title="חזרה לכל הפרויקטים">${ICON.back}<span class="lbl">כל הפרויקטים</span><span class="short">פרויקטים</span></button>
@@ -674,7 +677,7 @@ function viewMap() {
   if (S.mapView === 'phase') return `<div id="mapbody" class="mapbody">${viewPhases()}</div>`;
   const leg = [['dn', 'הושלם'], ['cu', 'פתוח עכשיו'], ['fu', 'מתוכנן'], ['k fu', 'המתנה ללקוח'], ['sb', 'במרווח'], ['so', 'חורג מהמקסימום']];
   return `<div id="mapbody" class="mapbody"><div class="panel"><div class="row legend2">${leg.map(([c, l]) => `<span><i class="lsw ${c}"></i>${l}</span>`).join('')}<span><i class="lsw gate"></i>שער</span><span style="flex:1"></span><button class="chipbtn" data-maptog="mapDeps" aria-pressed="${S.mapDeps}">קווי תלות</button><button class="chipbtn" data-maptog="mapBase" aria-pressed="${S.mapBase}">תכנון מקורי</button></div>
-    <div class="mapwrap">${mapTime(S.data.project, st(), S.holidays, S.today, { deps: S.mapDeps, base: S.mapBase, par: S.mapPar, phases: phaseInfo() })}</div>
+    <div class="mapwrap">${mapTime(S.data.project, st(), S.holidays, S.today, { deps: S.mapDeps, base: S.mapBase, par: S.mapPar, phases: phaseInfo(), width: mapWidth() })}</div>
     ${S.planEdit ? planForm() : `<div class="mapdetail" id="mapdetail">לחיצה על שלב במפה מציגה את הפרטים שלו.${mgr ? ' בשלב שעוד לא הושלם אפשר גם לשנות את הזמנים ואת המרווח.' : ''}</div>`}</div></div>`;
 }
 function mapDetail(id) {
@@ -833,15 +836,21 @@ async function copy(text, msg) {
 }
 
 function viewAdmin() {
+  // רק מנהל המערכת מוסיף, משנה ומסיר משתמשים ישירות. מנהל אינטגרציה מגיש בקשה להוספה, והיא מחכה לאישור.
+  const owner = S.sysadmin && !S.viewAs, waitingUsers = S.users.filter((u) => u.pending);
   return `<h2>פרויקט חדש</h2>
     <form class="inline" id="newproj"><label>שם הלקוח או הפרויקט<input type="text" name="name" required maxlength="80"></label><label>תאריך פתיחה<input type="date" name="start" required value="${S.today}"></label><button class="btn primary">פתיחה</button></form>
     <h2>משתמשים</h2>
     <p class="empty" style="padding:0">כניסה למערכת מותרת לכתובות בדומיין postil.com, ורק מי שרשום כאן רואה נתונים.</p>
     <form class="inline" id="newuser"><label>מייל<input type="email" name="email" required dir="ltr"></label><label>שם<input type="text" name="name"></label>
       <label>גוף<select name="body">${BODIES.map((b) => `<option>${b}</option>`).join('')}</select></label>
-      <label>תפקיד<select name="role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">הוספה או עדכון</button></form>
+      <label>תפקיד<select name="role">${Object.entries(ROLES).filter(([k]) => owner || k !== 'manager').map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">${owner ? 'הוספה או עדכון' : 'שליחה לאישור מנהל המערכת'}</button></form>
+    ${owner ? '' : `<p class="empty" style="padding:0 0 .5rem">משתמש חדש נכנס למערכת רק אחרי שמנהל המערכת מאשר אותו. שינוי או הסרה של משתמש קיים, והגדרת מנהל אינטגרציה, נעשים רק על ידו${S.adminEmail ? `: <a href="mailto:${esc(S.adminEmail)}?subject=${encodeURIComponent('מעקב אינטגרציה: בקשה בנושא משתמשים')}">פנייה במייל</a>` : ''}.</p>`}
+    ${owner && waitingUsers.length ? `<div class="retroerr"><b>${waitingUsers.length === 1 ? 'בקשה אחת להוספת משתמש ממתינה לאישור שלך' : `${waitingUsers.length} בקשות להוספת משתמש ממתינות לאישור שלך`}</b></div>` : ''}
     <div class="tablewrap"><table><thead><tr><th>מייל</th><th>שם</th><th>גוף</th><th>תפקיד</th><th></th></tr></thead><tbody>
-    ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}</td><td>${u.email === S.user.email ? '' : `<a class="btn small" data-invite="${esc(u.email)}" href="#">שליחת הזמנה במייל</a> <button class="btn small" data-copyinvite="${esc(u.email)}">העתקת נוסח</button> <button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>`}</td></tr>`).join('')}</tbody></table></div>
+    ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}${u.pending ? ` <span class="badge buf">ממתין לאישור</span><div class="when">ביקש: ${esc(u.requested_by || '')}</div>` : ''}</td><td>${u.email === S.real.email ? '' : u.pending
+      ? (owner ? `<button class="btn small primary" data-approveuser="${esc(u.email)}">אישור</button> <button class="btn small" data-deluser="${esc(u.email)}" data-pending="1">דחייה</button>` : `<button class="btn small" data-deluser="${esc(u.email)}" data-pending="1">ביטול הבקשה</button>`)
+      : `<a class="btn small" data-invite="${esc(u.email)}" href="#">שליחת הזמנה במייל</a> <button class="btn small" data-copyinvite="${esc(u.email)}">העתקת נוסח</button>${owner ? ` <button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>
     ${S.feedback ? `<h2>משוב מהמשתמשים · ${S.feedback.filter((x) => !x.done).length} פתוחים</h2>
     ${S.feedback.length ? `<div class="tablewrap"><table><thead><tr><th>תאריך</th><th>ממי</th><th>איפה</th><th>המשוב</th><th></th></tr></thead><tbody>${S.feedback.map((x) => `<tr class="${x.done ? 'fbdone' : ''}"><td>${fmt(x.at.slice(0, 10))}</td><td>${esc(x.name || x.email)}<div class="when">${esc(x.body || '')}</div></td><td>${esc(x.tab || '')}</td><td>${esc(x.text)}</td><td><button class="btn small" data-fbdone="${x.id}" data-v="${x.done ? 0 : 1}">${x.done ? 'פתיחה מחדש' : 'טופל'}</button> <button class="btn small" data-fbdel="${x.id}">מחיקה</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty" style="padding:0">עוד לא התקבל משוב.</p>'}` : ''}
     <h2>תבניות מייל לשלבים</h2>
@@ -957,7 +966,8 @@ app.addEventListener('click', (e) => {
   if (t.id === 'retrosave') return act(async () => { await call('POST', `/projects/${S.pid}/retro`, { items: retroChanges() }); S.retro = null; S.tab = 'all'; }, 'נשמר');
   if (t.id === 'copystatus') return copy(statusText(), 'דוח הסטטוס הועתק');
   if (t.id === 'qsave') { const v = document.getElementById('qnote').value.trim(); return v ? act(() => call('POST', `/projects/${S.pid}/log`, { ref: 'projlog', t: v }), 'נרשם ביומן') : null; }
-  if (t.dataset.deluser) { const em = t.dataset.deluser; return ask(`להסיר את ${em}?`, 'המשתמש לא יוכל יותר לראות נתונים במערכת. הפעולות שכבר רשם נשארות ביומן.', 'הסרה').then((ok) => ok && act(() => call('DELETE', '/users/' + encodeURIComponent(em)), 'הוסר')); }
+  if (t.dataset.approveuser) return act(() => call('POST', '/users/approve', { email: t.dataset.approveuser }), 'המשתמש אושר ויכול להיכנס');
+  if (t.dataset.deluser) { const em = t.dataset.deluser; return ask(t.dataset.pending ? `לבטל את הבקשה להוסיף את ${em}?` : `להסיר את ${em}?`, t.dataset.pending ? '' : 'המשתמש לא יוכל יותר לראות נתונים במערכת. הפעולות שכבר רשם נשארות ביומן.', t.dataset.pending ? 'ביטול הבקשה' : 'הסרה').then((ok) => ok && act(() => call('DELETE', '/users/' + encodeURIComponent(em)), 'הוסר')); }
   if (t.dataset.delhol) return act(() => call('PUT', '/holidays', { holidays: S.holidays.filter((d) => d !== t.dataset.delhol) }), 'עודכן');
   if (t.id === 'delproj') return ask(`למחוק את הפרויקט "${S.data.project.name}"?`, 'כל הנתונים שלו יימחקו: שלבים, יומן וקבצים. אי אפשר לשחזר.', 'מחיקת הפרויקט').then((ok) => ok && act(async () => { await call('DELETE', '/projects/' + S.pid); S.pid = null; S.data = null; S.drawer = ''; }, 'הפרויקט נמחק'));
 });
@@ -993,7 +1003,7 @@ app.addEventListener('submit', (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === 'newproj') return act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; }, 'הפרויקט נפתח');
-  if (e.target.id === 'newuser') return act(() => call('POST', '/users', f), 'המשתמש נשמר');
+  if (e.target.id === 'newuser') return act(async () => { const r = await call('POST', '/users', f); toast(r.pending ? 'הבקשה נשלחה. המשתמש ייכנס אחרי אישור מנהל המערכת' : 'המשתמש נשמר'); });
   if (e.target.id === 'planform') return act(async () => { await call('POST', `/projects/${S.pid}/steps/${S.planEdit}`, { action: 'plan', min: f.min, max: f.max, start: f.start || null }); S.planEdit = ''; }, 'התכנון עודכן');
   if (e.target.id === 'tplform') {
     return act(async () => { await call('PUT', '/templates/' + f.step, { subject: f.subject, body: f.body }); S.tplEdit = ''; }, 'התבנית נשמרה');

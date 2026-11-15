@@ -48,13 +48,14 @@ export function mapTime(project, st, holidays, today, o = {}) {
   const d0 = ms(project.start) - DAY;
   const dEnd = ms(maxD(R.g3.end, PL.g3.end, today, ...(o.par ? pars.map((x) => x.r[1]) : []))) + 4 * DAY;
   const N = Math.round((dEnd - d0) / DAY) + 1;
-  const PPD = Math.max(26, Math.min(44, Math.floor(1010 / N))), W = N * PPD;
+  // הציר מתכווץ לרוחב המסך, כך שרואים את כל הפרויקט בלי לגלול. רק בפרויקט ארוך מאוד (פחות מ-5 פיקסלים ליום) נשארת גלילה.
+  const PPD = Math.max(5, Math.min(44, Math.floor(((o.width || 1010) / N) * 100) / 100)), W = Math.round(N * PPD);
   const col = (d) => Math.round((ms(d) - d0) / DAY);
   const span = (a, b) => [col(a) * PPD + 2, (col(b) + 1) * PPD - 2]; // [תחילה, סוף] מימין
 
   const first = {};
   for (const s of STEPS) { const l = laneOf(s), d = R[s.id].start; if (!first[l] || d < first[l]) first[l] = d; }
-  const lanes = [CUSTOMER, ...Object.keys(first).filter((l) => l !== CUSTOMER).sort((x, y) => (first[x] < first[y] ? -1 : first[x] > first[y] ? 1 : 0))];
+  const lanes = Object.keys(first).filter((l) => l !== CUSTOMER).sort((x, y) => (first[x] < first[y] ? -1 : first[x] > first[y] ? 1 : 0)); // אין מסלול ללקוח: הוא לא שחקן במערכת
 
   const byLane = Object.fromEntries(lanes.map((l) => [l, []])), pos = {};
   for (const s0 of STEPS) {

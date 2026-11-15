@@ -26,7 +26,7 @@ async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
   // הוספת עמודות לגרסאות קודמות של המסד. שגיאת "עמודה קיימת" צפויה ומותרת.
-  for (const q of ['ALTER TABLE steps ADD COLUMN still_at TEXT', 'ALTER TABLE files ADD COLUMN return_body TEXT', 'ALTER TABLE files ADD COLUMN reply_to INTEGER', 'ALTER TABLE users ADD COLUMN guide_done INTEGER', 'ALTER TABLE steps ADD COLUMN plan_min INTEGER', 'ALTER TABLE steps ADD COLUMN plan_max INTEGER', 'ALTER TABLE steps ADD COLUMN plan_start TEXT']) {
+  for (const q of ['ALTER TABLE steps ADD COLUMN still_at TEXT', 'ALTER TABLE files ADD COLUMN return_body TEXT', 'ALTER TABLE files ADD COLUMN reply_to INTEGER', 'ALTER TABLE users ADD COLUMN guide_done INTEGER', 'ALTER TABLE steps ADD COLUMN plan_min INTEGER', 'ALTER TABLE steps ADD COLUMN plan_max INTEGER', 'ALTER TABLE steps ADD COLUMN plan_start TEXT', 'ALTER TABLE users ADD COLUMN pending INTEGER', 'ALTER TABLE users ADD COLUMN requested_by TEXT']) {
     try { await db.prepare(q).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
   }
   schemaReady = true;
@@ -77,6 +77,9 @@ async function currentUser(request, env) {
   }
   // מנהל המערכת אינו שייך לאף צוות: תמיד בהרשאת מנהל, והגוף שלו הוא "מנהל מערכת".
   const owner = !!user && !!env.ADMIN_EMAIL && email === env.ADMIN_EMAIL.toLowerCase();
+  // משתמש שמנהל אינטגרציה ביקש להוסיף, ומנהל המערכת עוד לא אישר: עדיין לא נכנס.
+  if (user && user.pending && !owner) return { email, user: null, waiting: true };
+  if (user) user.owner = owner;
   if (owner && (user.body !== SYSADMIN || user.role !== 'manager')) {
     await env.DB.prepare('UPDATE users SET body = ?, role = ? WHERE email = ?').bind(SYSADMIN, 'manager', email).run();
     user = { ...user, body: SYSADMIN, role: 'manager' };
@@ -388,15 +391,15 @@ async function undo(env, user, pid) {
 // ---- ניתוב ----
 async function api(request, env, url) {
   await ensureSchema(env.DB);
-  const { email, user } = await currentUser(request, env);
+  const { email, user, waiting } = await currentUser(request, env);
   if (!email) return fail(401, 'נדרשת כניסה');
   const path = url.pathname.replace(/^\/api/, '');
   const m = request.method;
   // בקשות כתיבה מתקבלות רק מהאתר עצמו.
   const origin = request.headers.get('Origin');
   if (m !== 'GET' && origin && new URL(origin).host !== url.host) return fail(403, 'מקור לא מורשה');
-  if (path === '/me' && m === 'GET') return json({ email, user });
-  if (!user) return fail(403, 'הכתובת שלך לא רשומה במערכת. פנה למנהל האינטגרציה');
+  if (path === '/me' && m === 'GET') return json({ email, user, waiting: !!waiting });
+  if (!user) return fail(403, waiting ? 'הכתובת שלך ממתינה לאישור של מנהל המערכת' : 'הכתובת שלך לא רשומה במערכת. פנה למנהל האינטגרציה');
   const manager = user.role === 'manager';
   let r;
   // קבצים: גוף הבקשה הוא הקובץ עצמו, ולכן מטופל לפני קריאת JSON.
@@ -432,12 +435,12 @@ async function api(request, env, url) {
     const allSteps = (await env.DB.prepare('SELECT * FROM steps').all()).results;
     const pending = (await env.DB.prepare('SELECT id, project_id, step_id, name, by, at, return_body FROM files f WHERE return_body IS NOT NULL AND project_id != ? AND NOT EXISTS (SELECT 1 FROM files x WHERE x.reply_to = f.id) ORDER BY id').bind(LIB).all()).results;
     const users = manager ? (await env.DB.prepare('SELECT * FROM users ORDER BY body, email').all()).results : [];
-    const contacts = (await env.DB.prepare('SELECT email, name, body FROM users ORDER BY body').all()).results;
+    const contacts = (await env.DB.prepare('SELECT email, name, body FROM users WHERE pending IS NULL OR pending = 0 ORDER BY body').all()).results;
     const owner = !!env.ADMIN_EMAIL && user.email === env.ADMIN_EMAIL.toLowerCase();
     const feedback = owner ? (await env.DB.prepare('SELECT * FROM feedback ORDER BY done, id DESC LIMIT 200').all()).results : null;
     const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
     const templates = (await env.DB.prepare('SELECT * FROM templates').all()).results.map((t) => ({ ...t, file_ids: JSON.parse(t.file_ids) }));
-    return json({ user, projects, allSteps, pending, mgmt, users, library, templates, contacts, feedback, sysadmin: owner, holidays: await holidays(env.DB), today: todayIL() });
+    return json({ user, projects, allSteps, pending, mgmt, users, library, templates, contacts, feedback, adminEmail: manager ? env.ADMIN_EMAIL || null : null, sysadmin: owner, holidays: await holidays(env.DB), today: todayIL() });
   }
 
   if (path === '/projects' && m === 'POST') {
@@ -531,16 +534,38 @@ async function api(request, env, url) {
     if (!manager) return fail(403, 'רק מנהל האינטגרציה מנהל משתמשים');
     const e = String(body.email || '').trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || !BODIES.includes(body.body) || !ROLES[body.role]) return fail(400, 'מייל, גוף או תפקיד לא תקינים');
-    if (e === user.email && body.role !== 'manager') return fail(400, 'אי אפשר להוריד לעצמך את הרשאת המנהל');
-    await env.DB.prepare(`INSERT INTO users (email, name, body, role, created_at) VALUES (?,?,?,?,?)
-      ON CONFLICT (email) DO UPDATE SET name = excluded.name, body = excluded.body, role = excluded.role`)
-      .bind(e, String(body.name || '').trim() || null, body.body, body.role, new Date().toISOString()).run();
+    if (e === user.email) return fail(400, 'את המשתמש שלך אי אפשר לשנות מכאן');
+    const name = String(body.name || '').trim() || null, now = new Date().toISOString();
+    // רק מנהל המערכת מוסיף ומשנה משתמשים ישירות, ורק הוא מגדיר מנהלי אינטגרציה.
+    if (user.owner) {
+      await env.DB.prepare(`INSERT INTO users (email, name, body, role, created_at, pending) VALUES (?,?,?,?,?,0)
+        ON CONFLICT (email) DO UPDATE SET name = excluded.name, body = excluded.body, role = excluded.role, pending = 0`)
+        .bind(e, name, body.body, body.role, now).run();
+      return json({ ok: true });
+    }
+    // מנהל אינטגרציה: רק בקשה להוספת חבר צוות או צופה. המשתמש לא נכנס עד שמנהל המערכת מאשר.
+    if (body.role === 'manager') return fail(403, 'מנהלי אינטגרציה מוגדרים רק על ידי מנהל המערכת. שלחו אליו בקשה במייל');
+    const existing = await env.DB.prepare('SELECT pending FROM users WHERE email = ?').bind(e).first();
+    if (existing && !existing.pending) return fail(409, 'המשתמש כבר רשום. שינוי בגוף או בתפקיד שלו נעשה רק על ידי מנהל המערכת');
+    await env.DB.prepare(`INSERT INTO users (email, name, body, role, created_at, pending, requested_by) VALUES (?,?,?,?,?,1,?)
+      ON CONFLICT (email) DO UPDATE SET name = excluded.name, body = excluded.body, role = excluded.role, requested_by = excluded.requested_by`)
+      .bind(e, name, body.body, body.role, now, who(user)).run();
+    return json({ ok: true, pending: true });
+  }
+  if (path === '/users/approve' && m === 'POST') {
+    if (!user.owner) return fail(403, 'רק מנהל המערכת מאשר משתמשים');
+    await env.DB.prepare('UPDATE users SET pending = 0 WHERE email = ?').bind(String(body.email || '').toLowerCase()).run();
     return json({ ok: true });
   }
   if ((r = path.match(/^\/users\/(.+)$/)) && m === 'DELETE') {
     if (!manager) return fail(403, 'רק מנהל האינטגרציה מנהל משתמשים');
     const e = decodeURIComponent(r[1]).toLowerCase();
     if (e === user.email) return fail(400, 'אי אפשר להסיר את עצמך');
+    // מנהל אינטגרציה יכול רק לבטל בקשה שעוד לא אושרה. הסרת משתמש פעיל: מנהל המערכת בלבד.
+    if (!user.owner) {
+      const row = await env.DB.prepare('SELECT pending FROM users WHERE email = ?').bind(e).first();
+      if (row && !row.pending) return fail(403, 'הסרת משתמש פעיל נעשית רק על ידי מנהל המערכת');
+    }
     await env.DB.prepare('DELETE FROM users WHERE email = ?').bind(e).run();
     return json({ ok: true });
   }

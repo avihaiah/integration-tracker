@@ -59,6 +59,25 @@ export const BASE_US = [13, 30]; // ימי עבודה בצד שלנו לפי ה�
 
 export const ROLES = { manager: 'מנהל אינטגרציה', member: 'חבר צוות', viewer: 'צפייה בלבד' };
 
+// ---- תכנון מקורי שמנהל המערכת שינה ----
+// ברירת המחדל של כל שלב נשמרת בצד, וההתאמות (מטבלת ההגדרות) מוחלות מעליה. חל על כל הפרויקטים.
+const DEFAULT_PLAN = Object.fromEntries(STEPS.filter((s) => s.side !== 'gate').map((s) => [s.id, { min: s.min, max: s.max }]));
+export const defaultPlan = (id) => DEFAULT_PLAN[id];
+export let planVersion = 0;
+// בדיקת תקינות של התאמה אחת: מינימום 0 עד 120, מקסימום ריק (בלי מקסימום) או לא קטן מהמינימום.
+export function validPlan(v) {
+  if (!v || !Number.isInteger(v.min) || v.min < 0 || v.min > 120) return false;
+  return v.max === null || (Number.isInteger(v.max) && v.max >= v.min && v.max <= 240);
+}
+export function applyPlan(overrides) {
+  for (const s of STEPS) {
+    if (s.side === 'gate') continue;
+    const d = DEFAULT_PLAN[s.id], o = overrides && validPlan(overrides[s.id]) ? overrides[s.id] : d;
+    s.min = o.min; s.max = o.max;
+  }
+  planVersion++;
+}
+
 const byId = new Map([...STEPS, ...PAR].map((s) => [s.id, s]));
 export const def = (id) => byId.get(id);
 export const isPar = (id) => PAR.some((p) => p.id === id);

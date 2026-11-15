@@ -178,3 +178,17 @@ test('הלקוח אינו שחקן: הזמן שלו נספר, ומי שמעדכ�
   const s = summary({ start: '2026-11-15' }, {}, [], '2026-11-15');
   assert.ok(s.cust > 0);                                                   // זמן הלקוח נספר בנפרד מהצד שלנו
 });
+
+import { applyPlan, validPlan, defaultPlan } from '../public/shared/model.js';
+import { baseUs } from '../public/shared/calc.js';
+test('תכנון מקורי שמנהל המערכת משנה: חל על כל החישובים, והבייסליין מתעדכן', () => {
+  assert.deepEqual(baseUs(), BASE_US);
+  applyPlan({ b1: { min: 5, max: 8 }, zz: { min: 1, max: 1 }, d1: { min: 4, max: 2 } }); // שלב לא מוכר והתאמה לא תקינה נזנחים
+  assert.equal(def('b1').min, 5); assert.equal(def('b1').max, 8);
+  assert.equal(def('d1').min, defaultPlan('d1').min);
+  assert.deepEqual(baseUs(), [BASE_US[0] + 3, BASE_US[1] + 4]);
+  assert.equal(zone(def('b1'), 5), 'ok');
+  applyPlan({});
+  assert.equal(def('b1').min, 2); assert.deepEqual(baseUs(), BASE_US);
+  assert.equal(validPlan({ min: 0, max: null }), true); assert.equal(validPlan({ min: 3, max: 2 }), false); assert.equal(validPlan({ min: 1.5, max: 2 }), false);
+});

@@ -1,5 +1,5 @@
 // מעקב אינטגרציה: Worker אחד שמגיש את הממשק ואת ה-API. נתונים ב-D1, כניסה דרך Cloudflare Access.
-import { STEPS, PAR, BODIES, ROLES, CUSTOMER, SYSADMIN, def, isPar, canEdit, holder, nextHop } from '../public/shared/model.js';
+import { STEPS, PAR, BODIES, ROLES, CUSTOMER, SYSADMIN, def, isPar, canEdit, holder, nextHop, applyPlan, validPlan, defaultPlan } from '../public/shared/model.js';
 import { todayIL, isComplete, canStart, gateState } from '../public/shared/calc.js';
 
 const SCHEMA = [
@@ -391,6 +391,9 @@ async function undo(env, user, pid) {
 // ---- ניתוב ----
 async function api(request, env, url) {
   await ensureSchema(env.DB);
+  const planRow = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'plan'`).first();
+  const plan = planRow ? JSON.parse(planRow.value) : {};
+  applyPlan(plan); // התכנון המקורי שמנהל המערכת שינה, לפני כל חישוב
   const { email, user, waiting } = await currentUser(request, env);
   if (!email) return fail(401, 'נדרשת כניסה');
   const path = url.pathname.replace(/^\/api/, '');
@@ -440,7 +443,7 @@ async function api(request, env, url) {
     const feedback = owner ? (await env.DB.prepare('SELECT * FROM feedback ORDER BY done, id DESC LIMIT 200').all()).results : null;
     const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
     const templates = (await env.DB.prepare('SELECT * FROM templates').all()).results.map((t) => ({ ...t, file_ids: JSON.parse(t.file_ids) }));
-    return json({ user, projects, allSteps, pending, mgmt, users, library, templates, contacts, feedback, adminEmail: manager ? env.ADMIN_EMAIL || null : null, sysadmin: owner, holidays: await holidays(env.DB), today: todayIL() });
+    return json({ user, projects, allSteps, pending, mgmt, users, library, templates, contacts, feedback, adminEmail: manager ? env.ADMIN_EMAIL || null : null, plan, sysadmin: owner, holidays: await holidays(env.DB), today: todayIL() });
   }
 
   if (path === '/projects' && m === 'POST') {
@@ -521,6 +524,21 @@ async function api(request, env, url) {
     if (m === 'POST') await env.DB.prepare('UPDATE feedback SET done = ? WHERE id = ?').bind(body.done ? 1 : 0, Number(r[1])).run();
     if (m === 'DELETE') await env.DB.prepare('DELETE FROM feedback WHERE id = ?').bind(Number(r[1])).run();
     return json({ ok: true });
+  }
+
+  // התכנון המקורי של השלבים, לכל הפרויקטים. מנהל המערכת בלבד. שומרים רק מה ששונה מברירת המחדל.
+  if (path === '/plan' && m === 'PUT') {
+    if (!user.owner) return fail(403, 'רק מנהל המערכת משנה את התכנון המקורי');
+    const out = {};
+    for (const [id, v] of Object.entries(body.items || {})) {
+      const d = defaultPlan(id);
+      if (!d) return fail(400, 'שלב לא מוכר');
+      const x = { min: v?.min, max: v?.max ?? null };
+      if (!validPlan(x)) return fail(400, `תכנון לא תקין ב"${def(id).name}": המקסימום לא יכול להיות קטן מהמינימום`);
+      if (x.min !== d.min || x.max !== d.max) out[id] = x;
+    }
+    await env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('plan', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(out)).run();
+    return json({ plan: out });
   }
 
   if (path === '/holidays' && m === 'PUT') {

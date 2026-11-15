@@ -1,5 +1,5 @@
-import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, IMPORT, def, canEdit, holder, nextHop } from '/shared/model.js';
-import { eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
+import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, IMPORT, def, canEdit, holder, nextHop, applyPlan, defaultPlan } from '/shared/model.js';
+import { baseUs, eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
 import { mapTime } from '/map.js';
 
 const S = { drawer: '', dtab: 'log', stepFilter: 'all', openPh: null, sysadmin: false, real: null, viewAs: JSON.parse(sessionStorage.getItem('it.viewas') || 'null'), side: localStorage.getItem('it.side') || 'full', contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: sessionStorage.getItem('it.tab') || 'home', homeTab: localStorage.getItem('it.hometab') || 'tiles', mapView: localStorage.getItem('it.mapview') || 'time', mapDeps: false, mapBase: false, mapPar: false, pending: [], mine: localStorage.getItem('it.mine') === '1', logRef: '' };
@@ -53,6 +53,7 @@ async function boot() {
   try {
     const b = await call('GET', '/bootstrap');
     Object.assign(S, { adminEmail: b.adminEmail, contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, pending: b.pending || [], users: b.users, holidays: b.holidays, today: b.today });
+    applyPlan(b.plan); S.plan = b.plan || {};
     S.sysadmin = !!b.sysadmin; S.real = b.user; S.allReal = b.allSteps; S.usersReal = b.users; S.fbReal = b.feedback;
     applyView();
     // פרויקט שלא קיים (נמחק, או קישור ישן): חוזרים למסך הבית במקום לפתוח פרויקט אחר.
@@ -262,14 +263,15 @@ function viewHome() {
     const gate = STEPS.find((x) => x.side === 'gate' && gateState(x, steps) === 'ready');
     let balls = [...new Set([...STEPS.filter((x) => x.side !== 'gate' && steps[x.id]?.status === 'doing').map((x) => ballName(ballOf(x, steps))), ...(gate ? [gate.body || 'מנהל האינטגרציה'] : [])])];
     if (!balls.length) balls = [...new Set(STEPS.filter((x) => canStart(x, steps)).map((x) => ballOf(x, steps)))];
-    return [p.id, { delay, balls }];
+    const cw = STEPS.find((x) => custWait(x, steps));
+    return [p.id, { delay, balls, cw, cwDays: cw ? elapsed(steps[cw.id], S.holidays, S.today) || 1 : 0 }];
   }));
   const tile = (p) => {
-    const steps = stepsOf(p.id), ph = phaseInfo(steps), cur = ph.find((x) => x.state === 'cur'), mine = wait.filter((w) => w.p.id === p.id), { delay, balls } = info[p.id];
+    const steps = stepsOf(p.id), ph = phaseInfo(steps), cur = ph.find((x) => x.state === 'cur'), mine = wait.filter((w) => w.p.id === p.id), { delay, balls, cw, cwDays } = info[p.id];
     if (!cur) return `<button class="ptile closed" data-open="${p.id}"><div class="pthead"><b>${esc(p.name)}</b></div>${seg5(ph, 'כל השלבים הושלמו')}<div class="ptfoot"><span class="when">האינטגרציה נסגרה</span><span class="go">צפייה${GO}</span></div></button>`;
-    return `<button class="ptile" data-open="${p.id}"><div class="pthead"><b>${esc(p.name)}</b>${mine.length ? `<span class="badge ${mine.some((w) => w.level === 2) ? 'hot' : 'buf'}">${mine.length === 1 ? 'משימה אחת מחכה לך' : `${mine.length} מחכות לך`}</span>` : ''}</div>
+    return `<button class="ptile ${cw ? 'custw' : ''}" data-open="${p.id}">${cw ? `<div class="custflag">${I2.clock}<span><b>ממתין ללקוח ${days(cwDays)}</b><span>${esc(cw.name)}</span></span></div>` : ''}<div class="pthead"><b>${esc(p.name)}</b>${mine.length ? `<span class="badge ${mine.some((w) => w.level === 2) ? 'hot' : 'buf'}">${mine.length === 1 ? 'משימה אחת מחכה לך' : `${mine.length} מחכות לך`}</span>` : ''}</div>
       <div class="ptcur"><span class="when">השלב הנוכחי</span><b>${cur.name}</b></div>${seg5(ph, `שלב ${cur.i + 1} מתוך ${ph.length}`)}
-      <div class="ptstat ${delay ? 'late' : 'fine'}"><b>${delay ? `${days(delay)} באיחור` : 'בזמן'}</b><span class="when">${balls.length ? (balls[0] === 'ממתין ללקוח' && balls.length === 1 ? 'ממתין ללקוח' : 'הכדור אצל ' + esc(balls.slice(0, 2).join(', ')) + (balls.length > 2 ? ` ועוד ${balls.length - 2}` : '')) : ''}</span></div>
+      <div class="ptstat ${delay ? 'late' : 'fine'}"><b>${delay ? `${days(delay)} באיחור` : 'בזמן'}</b><span class="when">${balls.filter((x) => x !== 'ממתין ללקוח').length ? 'הכדור אצל ' + esc(balls.filter((x) => x !== 'ממתין ללקוח').slice(0, 2).join(', ')) + (balls.length > 2 ? ` ועוד ${balls.length - 2}` : '') : ''}</span></div>
       <div class="ptfoot"><span class="when">שלב ${cur.i + 1} מתוך ${ph.length}</span><span class="go">כניסה${GO}</span></div></button>`;
   };
   const isClosed = (p) => !!stepsOf(p.id).g3?.approved_at, nMine = (p) => wait.filter((w) => w.p.id === p.id).length, active = S.projects.filter((p) => !isClosed(p)).sort((a, b) => info[b.id].delay - info[a.id].delay || nMine(b) - nMine(a)), closed = S.projects.filter(isClosed);
@@ -547,6 +549,7 @@ function taskCard(s) {
   const cur = st()[s.id] || {}, gate = s.side === 'gate', status = cur.status || 'todo', u = urgency(s);
   const stuck = !gate && isStuck(s, cur, S.holidays, S.today), el = elapsed(cur, S.holidays, S.today), edit = canEdit(S.user, s, cur);
   const lvl = stuck ? 2 : u.level;
+  const notes = log().filter((l) => l.ref === s.id), nNotes = notes.length, lastNote = notes.find((l) => l.kind === 'note' || l.kind === 'reminder');
   const back = !gate && status === 'doing' && (s.route || []).length > 2 && !nextHop(s, cur) && !custWait(s);
   const banner = back && !stuck ? `חזר אליך מ${esc(s.body)}. נשאר לסגור` : gate ? u.text : custWait(s) ? `ממתין ללקוח ${days(el || 1)}` : stuck ? `חורג מהמקסימום: פתוח ${days(el)}. מה המצב?` : status === 'doing' ? (u.text || `בתהליך, ${days(el)}`) : u.text.replace('מחכה להתחלה כבר', 'מחכה לך כבר');
   const all = S.data.files || [], nFiles = all.filter((f) => f.step_id === s.id).length;
@@ -563,7 +566,9 @@ function taskCard(s) {
       ${gate ? '' : custLine(s, cur, el)}${edit && !gate ? remindRow(s, cur, el) : ''}${gate ? '' : mailBtn(s)}
       <div class="row">${actions}</div>
       ${fill.map((f) => `<div class="fillstrip">${I2.file}<div class="grow"><b>קובץ שמחכה למילוי:</b> ${esc(f.name)}<div class="when">צורף על ידי ${stamp(f)}</div></div><a class="btn" href="/api/files/${f.id}">הורדה</a>${upBtn('העלאת הקובץ המלא', s.id, `data-reply="${f.id}"`).replace('btn small', 'btn')}</div>`).join('')}
-      <div class="taskicons"><button data-open-step="${s.id}" data-dtab="log">${I2.note}הערות ופעילות</button><button data-open-step="${s.id}" data-dtab="files">${I2.clip}קבצים${nFiles ? ` (${nFiles})` : ''}</button><button data-open-step="${s.id}" data-dtab="log">${I2.more}עוד פעולות</button></div>
+      ${S.user.role === 'viewer' ? '' : `<div class="lognote"><input type="text" data-note placeholder="${custWait(s) ? 'עדכון ליומן: פנייה ללקוח, מה הוא ענה' : 'עדכון ליומן: מה קרה בשלב הזה?'}" aria-label="עדכון ליומן לשלב ${esc(s.name)}"><button class="btn" data-act="note">הוספה ליומן</button></div>`}
+      ${lastNote ? `<div class="lastlog"><b>עדכון אחרון:</b> ${esc(lastNote.t)} <span class="when">${fmt(lastNote.d)} · ${esc(lastNote.by || '')}</span></div>` : ''}
+      <div class="taskicons"><button data-open-step="${s.id}" data-dtab="log">${I2.note}כל הפעילות${nNotes ? ` (${nNotes})` : ''}</button><button data-open-step="${s.id}" data-dtab="files">${I2.clip}קבצים${nFiles ? ` (${nFiles})` : ''}</button><button data-open-step="${s.id}" data-dtab="log">${I2.more}עוד פעולות</button></div>
       ${nextAfter(s) ? `<div class="after">${esc(nextAfter(s))}</div>` : ''}
     </div></section>`;
 }
@@ -594,11 +599,18 @@ function viewNow() {
     const when = nxt ? summary(S.data.project, st(), S.holidays, S.today).opt[nxt.id][nxt.side === 'gate' ? 'end' : 'start'] : null;
     empty = `<div class="emptystate"><span class="okic">${CHECK}</span><b>אין כרגע משימות שמחכות ל${esc(S.user.body)}</b><span>${nxt ? `השלב הבא שלכם: "${esc(nxt.name)}", צפוי בסביבות ${fmt(when)}.` : `כל השלבים של ${esc(S.user.body)} בפרויקט הזה הושלמו.`}</span></div>`;
   }
+  // יומן הפרויקט: שדה כתיבה בולט ושני העדכונים הכלליים האחרונים, מיד אחרי המשימות.
+  const gen = log().filter((l) => l.ref === 'projlog' && (l.kind === 'note' || !l.kind));
+  const jbox = viewer ? '' : `<section class="jcard" aria-label="יומן הפרויקט"><div class="jhead"><b>יומן הפרויקט</b><span class="when">עדכון כללי שכולם רואים: שיחה עם הלקוח, החלטה, עיכוב, משהו שכדאי שיידעו</span></div>
+    <div class="row"><input type="text" class="grow" id="qnote" placeholder="מה חדש בפרויקט?" aria-label="עדכון כללי ליומן הפרויקט"><button class="btn primary" id="qsave">הוספה ליומן</button></div>
+    ${gen.length ? `<ul class="timeline mini">${gen.slice(0, 2).map((l) => `<li><i></i><div><div>${esc(l.t)}</div><div class="when">${fmt(l.d)} · ${esc(l.by || '')}</div></div></li>`).join('')}</ul>` : '<div class="when">עוד אין עדכונים כלליים. העדכון הראשון שלך יופיע כאן.</div>'}
+    <button class="linkbtn" data-tab="log">לכל היומן${log().length ? ` (${log().length})` : ''}</button></section>`;
+  const journal0 = closed ? '' : jbox, journal = closed || !rest.length ? jbox : '';
   const hint = !viewer && !closed && localStorage.getItem('it.hint.ball') !== '1' ? `<div class="hint"><div><b>מה זה "הכדור"?</b><div class="when">מי שצריך לעשות את הצעד הבא. לכל שלב יש מסלול קבוע: כשמסמנים שסיימתם את החלק שלכם, הכדור עובר לבד לגוף הבא, וזה נרשם ביומן.</div></div><button class="btn small" data-hint="ball">הבנתי</button></div>` : '';
   return `${closed ? '<div class="emptystate"><span class="okic">' + CHECK + '</span><b>האינטגרציה נסגרה</b><span>כל השלבים הושלמו ושער 3 אושר.</span></div>' : `${riskBlock()}${hint}
     ${viewer ? '' : `<section class="minebox ${urgent ? 'hot' : n ? 'warm' : ''}" aria-label="המשימות שלך"><div class="minehead"><span class="count">${n}</span><div><b>${n ? (n === 1 ? 'משימה אחת מחכה אצלך' : 'משימות מחכות אצלך') : 'אין משימות שמחכות אצלך'}</b><div class="when">${esc(S.user.body)}${urgent ? ` · דחופות: ${urgent}` : ''}</div></div></div>${pend}${mine.map(taskCard).join('')}${empty}</section>${custw.length ? `<h2 class="others">ממתין ללקוח, במעקב שלך</h2>${custw.map(taskCard).join('')}` : ''}`}
-    ${rest.length ? `<h2 class="others">${viewer ? 'פתוח עכשיו בפרויקט' : 'אצל גופים אחרים'}</h2><ul class="olist">${rest.map(otherRow).join('')}</ul>` : viewer ? '<div class="emptystate"><b>אין כרגע פעולות פתוחות</b></div>' : ''}`}
-    ${viewer ? '' : `<div class="note row"><input type="text" id="qnote" placeholder="הערה כללית ליומן הפרויקט" aria-label="הערה כללית ליומן הפרויקט"><button class="btn" id="qsave">שמירה</button></div>`}`;
+    ${rest.length ? `${journal0}<h2 class="others">${viewer ? 'פתוח עכשיו בפרויקט' : 'אצל גופים אחרים'}</h2><ul class="olist">${rest.map(otherRow).join('')}</ul>` : viewer ? '<div class="emptystate"><b>אין כרגע פעולות פתוחות</b></div>' : ''}`}
+    ${journal}`;
 }
 
 // ---- פרטי שלב בלוח צד: מצב, פעולות, פעילות, קבצים ומייל מוכן במקום אחד ----
@@ -835,6 +847,20 @@ async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg); } catch { prompt('העתק מכאן:', text); }
 }
 
+// התכנון המקורי של כל שלב, לכל הפרויקטים. מנהל המערכת בלבד.
+function planAdmin() {
+  const b = baseUs(), nChanged = Object.keys(S.plan || {}).length;
+  const row = (s) => { const d = defaultPlan(s.id), chg = s.min !== d.min || s.max !== d.max;
+    return `<tr class="${chg ? 'chg' : ''}"><td>${esc(s.name)}<div class="when">${esc(s.body)}${s.side === 'cust' ? ', המתנה ללקוח' : ''}</div></td>
+      <td><input type="number" name="min_${s.id}" min="0" max="120" required value="${s.min}" aria-label="מינימום, ${esc(s.name)}"></td>
+      <td><input type="number" name="max_${s.id}" min="0" max="240" ${d.max == null ? 'placeholder="ללא"' : 'required'} value="${s.max ?? ''}" aria-label="מקסימום, ${esc(s.name)}"></td>
+      <td class="when">${plan(d)}${chg ? ' <span class="badge buf">שונה</span>' : ''}</td></tr>`; };
+  return `<h2>תכנון מקורי של השלבים</h2>
+    <p class="empty" style="padding:0 0 .5rem">כמה ימי עבודה מתוכננים לכל שלב: מינימום (ירוק), ומקסימום שמעבר לו השלב נחשב חורג. השינוי חל על כל הפרויקטים, גם הקיימים: הצפי, הצבעים ו"מול התכנון" מחושבים מחדש. שינוי לפרויקט אחד בלבד נעשה במפת הנתיב שלו.</p>
+    <form id="baseplan"><div class="row" style="margin-bottom:.6rem"><span class="pill">בצד שלנו לפי התכנון הזה: ${b[0]} עד ${b[1]} ימי עבודה</span><span class="grow"></span><button class="btn primary">שמירת התכנון</button><button type="button" class="btn" id="baseplanreset" ${nChanged ? '' : 'disabled'}>החזרה לברירת המחדל</button></div>
+    <div class="tablewrap"><table class="plantable"><thead><tr><th>שלב</th><th>מינימום</th><th>מקסימום</th><th>ברירת המחדל</th></tr></thead><tbody>
+    ${PHASES.map((ph, i) => `<tr class="phase"><td colspan="4">${ph}</td></tr>` + STEPS.filter((x) => x.phase === i && x.side !== 'gate').map(row).join('')).join('')}</tbody></table></div></form>`;
+}
 function viewAdmin() {
   // רק מנהל המערכת מוסיף, משנה ומסיר משתמשים ישירות. מנהל אינטגרציה מגיש בקשה להוספה, והיא מחכה לאישור.
   const owner = S.sysadmin && !S.viewAs, waitingUsers = S.users.filter((u) => u.pending);
@@ -851,6 +877,7 @@ function viewAdmin() {
     ${S.users.map((u) => `<tr><td dir="ltr" style="text-align:right">${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.body)}</td><td>${ROLES[u.role]}${u.pending ? ` <span class="badge buf">ממתין לאישור</span><div class="when">ביקש: ${esc(u.requested_by || '')}</div>` : ''}</td><td>${u.email === S.real.email ? '' : u.pending
       ? (owner ? `<button class="btn small primary" data-approveuser="${esc(u.email)}">אישור</button> <button class="btn small" data-deluser="${esc(u.email)}" data-pending="1">דחייה</button>` : `<button class="btn small" data-deluser="${esc(u.email)}" data-pending="1">ביטול הבקשה</button>`)
       : `<a class="btn small" data-invite="${esc(u.email)}" href="#">שליחת הזמנה במייל</a> <button class="btn small" data-copyinvite="${esc(u.email)}">העתקת נוסח</button>${owner ? ` <button class="btn small" data-deluser="${esc(u.email)}">הסרה</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>
+    ${owner ? planAdmin() : ''}
     ${S.feedback ? `<h2>משוב מהמשתמשים · ${S.feedback.filter((x) => !x.done).length} פתוחים</h2>
     ${S.feedback.length ? `<div class="tablewrap"><table><thead><tr><th>תאריך</th><th>ממי</th><th>איפה</th><th>המשוב</th><th></th></tr></thead><tbody>${S.feedback.map((x) => `<tr class="${x.done ? 'fbdone' : ''}"><td>${fmt(x.at.slice(0, 10))}</td><td>${esc(x.name || x.email)}<div class="when">${esc(x.body || '')}</div></td><td>${esc(x.tab || '')}</td><td>${esc(x.text)}</td><td><button class="btn small" data-fbdone="${x.id}" data-v="${x.done ? 0 : 1}">${x.done ? 'פתיחה מחדש' : 'טופל'}</button> <button class="btn small" data-fbdel="${x.id}">מחיקה</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty" style="padding:0">עוד לא התקבל משוב.</p>'}` : ''}
     <h2>תבניות מייל לשלבים</h2>
@@ -882,6 +909,7 @@ app.addEventListener('click', (e) => {
   // "בתאריך אחר": פותחים את לוח השנה בלחיצה על כל הכפתור, לא רק על האייקון הקטן שבתוכו.
   const db = t.closest('.datebtn');
   if (db) { const inp = db.querySelector('input[type=date]'); try { inp.showPicker(); e.preventDefault(); } catch { inp.focus(); } return; }
+  if (t.id === 'baseplanreset') return ask('להחזיר את כל השלבים לברירת המחדל?', 'ההתאמות שעשית בתכנון המקורי יימחקו. התאמות של פרויקט בודד במפת הנתיב לא מושפעות.', 'החזרה לברירת המחדל').then((ok) => ok && act(() => call('PUT', '/plan', { items: {} }), 'התכנון חזר לברירת המחדל'));
   if (t.id === 'copylink') return navigator.clipboard.writeText(location.href).then(() => toast('הקישור הועתק'), () => toast('לא הצלחתי להעתיק. אפשר להעתיק משורת הכתובת', true));
   if (t.id === 'quicknew') return newProjectDialog();
   if (t.dataset.jump) { const row = document.querySelector(`tr[data-r="${t.dataset.jump}"]`); row?.scrollIntoView({ block: 'center', behavior: 'smooth' }); row?.querySelector('input:not([hidden]), select')?.focus({ preventScroll: true }); return; }
@@ -1003,6 +1031,12 @@ app.addEventListener('submit', (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === 'newproj') return act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; }, 'הפרויקט נפתח');
+  if (e.target.id === 'baseplan') {
+    const items = Object.fromEntries(STEPS.filter((s) => s.side !== 'gate').map((s) => [s.id, { min: Number(f['min_' + s.id]), max: f['max_' + s.id] === '' ? null : Number(f['max_' + s.id]) }]));
+    const bad = STEPS.find((s) => items[s.id] && items[s.id].max !== null && items[s.id].max < items[s.id].min);
+    if (bad) return toast(`"${bad.name}": המקסימום קטן מהמינימום`, true);
+    return act(() => call('PUT', '/plan', { items }), 'התכנון נשמר וחל על כל הפרויקטים');
+  }
   if (e.target.id === 'newuser') return act(async () => { const r = await call('POST', '/users', f); toast(r.pending ? 'הבקשה נשלחה. המשתמש ייכנס אחרי אישור מנהל המערכת' : 'המשתמש נשמר'); });
   if (e.target.id === 'planform') return act(async () => { await call('POST', `/projects/${S.pid}/steps/${S.planEdit}`, { action: 'plan', min: f.min, max: f.max, start: f.start || null }); S.planEdit = ''; }, 'התכנון עודכן');
   if (e.target.id === 'tplform') {

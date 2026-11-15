@@ -1,6 +1,6 @@
 // חישובי ימי עבודה, צפי, אזורי צבע ומרווח. משותף לשרת, לדפדפן ולבדיקות.
 // הכללים לפי סיכום סשן A, סעיף 5.7. תאריכים כמחרוזות YYYY-MM-DD.
-import { STEPS, CUST_STEPS, CLOSE_GATE, BASE_US } from './model.js';
+import { STEPS, CUST_STEPS, CLOSE_GATE, planVersion } from './model.js';
 
 const DAY = 86400000;
 const toMs = (d) => Date.parse(d + 'T00:00:00Z');
@@ -106,6 +106,20 @@ export function schedule(project, st, holidays, mode, today) {
   return out;
 }
 
+// הבייסליין של הצד שלנו: ימי העבודה של פרויקט ריק, במינימום ובמקסימום, בלי זמן הלקוח.
+// מחושב מהתכנון הנוכחי, ולכן מתעדכן כשמנהל המערכת משנה את ימי התכנון של שלב.
+let baseCache = null, baseVer = -1;
+export function baseUs() {
+  if (baseCache && baseVer === planVersion) return baseCache;
+  const p = { start: '2026-11-15' }; // יום ראשון, בלי חגים
+  baseCache = ['opt', 'pes'].map((mode) => {
+    const s = schedule(p, {}, [], mode, p.start);
+    return workdays(p.start, s[CLOSE_GATE].end) - CUST_STEPS.reduce((n, id) => n + s[id].len, 0);
+  });
+  baseVer = planVersion;
+  return baseCache;
+}
+
 // אזור צבע: ok בתוך המינימום, buf בתוך המרווח, over מעבר למקסימום.
 export function zone(stepDef, days) {
   if (days <= Math.max(stepDef.min, 1)) return 'ok';
@@ -129,8 +143,9 @@ export function summary(project, st, holidays, today = todayIL()) {
   const total = workdays(project.start, opt[CLOSE_GATE].end, holidays);
   const cust = CUST_STEPS.reduce((n, id) => n + opt[id].len, 0);
   const ours = Math.max(0, total - cust);
-  const span = BASE_US[1] - BASE_US[0];
-  const used = Math.max(0, ours - BASE_US[0]);
+  const base = baseUs();
+  const span = Math.max(1, base[1] - base[0]);
+  const used = Math.max(0, ours - base[0]);
   const pct = Math.round((used / span) * 100);
   const bufferLabel = pct < 50 ? 'במסלול' : pct < 100 ? 'מנצלים את המרווח' : 'מעבר לבייסליין';
   return {

@@ -7,6 +7,7 @@
 
 export const CUSTOMER = 'לקוח';
 export const IMPORT = 'צוות היבוא';
+export const SYSADMIN = 'מנהל מערכת'; // מנהל המערכת אינו שייך לאף גוף
 
 export const BODIES = [
   'צוות היבוא', 'סחר מקוון', 'שליחים', 'שרשרת אספקה', 'מיון נפחי', 'תבל',

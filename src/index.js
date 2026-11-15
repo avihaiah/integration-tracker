@@ -1,5 +1,5 @@
 // מעקב אינטגרציה: Worker אחד שמגיש את הממשק ואת ה-API. נתונים ב-D1, כניסה דרך Cloudflare Access.
-import { STEPS, PAR, BODIES, ROLES, CUSTOMER, def, isPar, canEdit, holder, nextHop } from '../public/shared/model.js';
+import { STEPS, PAR, BODIES, ROLES, CUSTOMER, SYSADMIN, def, isPar, canEdit, holder, nextHop } from '../public/shared/model.js';
 import { todayIL, isComplete, canStart, gateState } from '../public/shared/calc.js';
 
 const SCHEMA = [
@@ -71,9 +71,23 @@ async function currentUser(request, env) {
   let user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
   // המנהל הראשון נוצר אוטומטית בכניסה הראשונה שלו.
   if (!user && env.ADMIN_EMAIL && email === env.ADMIN_EMAIL.toLowerCase()) {
-    user = { email, name: null, body: 'צוות היבוא', role: 'manager', created_at: new Date().toISOString() };
+    user = { email, name: null, body: SYSADMIN, role: 'manager', created_at: new Date().toISOString() };
     await env.DB.prepare('INSERT INTO users (email, name, body, role, created_at) VALUES (?,?,?,?,?)')
       .bind(user.email, user.name, user.body, user.role, user.created_at).run();
+  }
+  // מנהל המערכת אינו שייך לאף צוות: תמיד בהרשאת מנהל, והגוף שלו הוא "מנהל מערכת".
+  const owner = !!user && !!env.ADMIN_EMAIL && email === env.ADMIN_EMAIL.toLowerCase();
+  if (owner && (user.body !== SYSADMIN || user.role !== 'manager')) {
+    await env.DB.prepare('UPDATE users SET body = ?, role = ? WHERE email = ?').bind(SYSADMIN, 'manager', email).run();
+    user = { ...user, body: SYSADMIN, role: 'manager' };
+  }
+  // "לפעול בתור": מנהל המערכת יכול לבצע פעולות בשם כל סוג משתמש, למשל כשגוף לא מעדכן את החלק שלו.
+  // הפעולה נבדקת בהרשאות של אותו סוג משתמש, ונרשמת ביומן כ"<מנהל המערכת> בשם <הגוף>".
+  if (owner) {
+    try {
+      const as = JSON.parse(decodeURIComponent(request.headers.get('X-Act-As') || 'null'));
+      if (as && ROLES[as.role] && BODIES.includes(as.body)) user = { ...user, role: as.role, body: as.body, name: `${user.name || user.email} בשם ${as.body}`, acting: true };
+    } catch { /* כותרת לא תקינה: ממשיכים כמנהל המערכת עצמו */ }
   }
   return { email, user };
 }

@@ -30,9 +30,10 @@ document.addEventListener('click', (e) => {
   document.getElementById('toast').className = '';
   call('POST', `/projects/${S.pid}/undo`, {}).then(() => { toast('הפעולה בוטלה'); return boot(); }).catch((err) => toast(err.message, true));
 });
+// "לפעול בתור": פעולות כתיבה של מנהל המערכת נשלחות בשם סוג המשתמש שנבחר, והשרת בודק אותן בהרשאות שלו.
+const actAs = (method) => (S.viewAs && method !== 'GET' ? { 'X-Act-As': encodeURIComponent(JSON.stringify(S.viewAs)) } : {});
 async function call(method, path, body) {
-  if (S.viewAs && method !== 'GET' && path !== '/feedback') throw new Error('במצב "צפייה בתור" רק רואים, לא מבצעים פעולות');
-  const r = await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch('/api' + path, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...actAs(method) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'שגיאה'), { status: r.status });
   return j;
@@ -55,10 +56,10 @@ async function boot() {
   }
 }
 
-// מנהל המערכת יכול לראות את המערכת כפי שרואה אותה כל סוג משתמש. צפייה בלבד: פעולות חסומות.
+// מנהל המערכת יכול להיכנס למערכת בתור כל סוג משתמש: לראות מה שהוא רואה, וגם לבצע פעולות בשמו.
 function applyView() {
   if (!S.sysadmin || !S.viewAs) { S.viewAs = null; S.user = S.real; S.allSteps = S.allReal; S.users = S.usersReal; S.feedback = S.fbReal; return; }
-  S.user = { email: '(תצוגה)', name: null, role: S.viewAs.role, body: S.viewAs.body, guide_done: 1 };
+  S.user = { email: S.real.email, name: S.real.name, role: S.viewAs.role, body: S.viewAs.body, guide_done: 1 };
   S.allSteps = S.allReal; S.users = S.viewAs.role === 'manager' ? S.usersReal : []; S.feedback = null; S.nudge = [];
 }
 function setView(v) {
@@ -68,10 +69,10 @@ function setView(v) {
 function viewBar() {
   if (!S.sysadmin) return '';
   const v = S.viewAs, roleOpt = [['manager', 'מנהל אינטגרציה'], ['member', 'חבר צוות'], ['viewer', 'הנהלה, צפייה בלבד']];
-  return `<div class="viewbar ${v ? 'on' : ''}">${ICON.eye}<span><b>מנהל מערכת</b>${v ? ' · כך רואה את המערכת:' : ' · לראות את המערכת בתור:'}</span>
+  return `<div class="viewbar ${v ? 'on' : ''}">${ICON.eye}<span><b>מנהל מערכת</b>${v ? ' · פועל עכשיו בתור:' : ' · להיכנס בתור:'}</span>
     <label>תפקיד <select id="varole">${v ? '' : '<option value="">בחירה</option>'}${roleOpt.map(([k, l]) => `<option value="${k}" ${v?.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label>גוף <select id="vabody">${BODIES.map((b) => `<option ${(v?.body || 'תבל') === b ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
-    ${v ? '<span class="vanote">צפייה בלבד, שום פעולה לא נשמרת</span><span style="flex:1"></span><button class="btn small" id="vaoff">חזרה לתצוגה שלי</button>' : ''}</div>`;
+    <label>גוף <select id="vabody">${BODIES.map((b) => `<option ${(v?.body || 'צוות היבוא') === b ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
+    ${v ? `<span class="vanote">${v.role === 'viewer' ? 'תפקיד צפייה: אין פעולות' : `פעולות נשמרות ונרשמות ביומן בשם ${esc(v.body)}`}</span><span style="flex:1"></span><button class="btn small" id="vaoff">חזרה למנהל מערכת</button>` : ''}</div>`;
 }
 const svg = (d) => `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const ICON = {
@@ -142,7 +143,7 @@ function render() {
   const inProject = PROJECT_TABS.includes(S.tab);
   const nWait = waitingAll().length, nMine = inProject ? mineCount() : 0;
   const link = ([k, l]) => { const n = k === 'now' ? nMine : k === 'home' ? nWait : 0; return `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${n ? `<span class="tabbadge">${n}</span>` : ''}</button>`; };
-  const who = S.viewAs ? `תצוגה בתור ${ROLES[S.user.role]}` : esc(S.user.name || S.user.email);
+  const who = S.viewAs ? `בתור ${ROLES[S.user.role]}` : esc(S.user.name || S.user.email);
   const menu = inProject
     ? `<button class="navlink backlink" data-tab="home" title="חזרה לכל הפרויקטים">${ICON.back}<span class="lbl">כל הפרויקטים</span><span class="short">פרויקטים</span></button>
        <div class="projbox" title="${esc(p.name)}"><span>נמצאים בפרויקט</span><b>${esc(p.name)}</b></div>${ptabs.map(link).join('')}`
@@ -157,7 +158,7 @@ function render() {
     <span class="grow"></span>
     <button class="navlink" id="openguide" title="מדריך">${ICON.help}<span class="lbl">מדריך</span></button>
     <button class="navlink" id="sidefold" title="${S.side === 'rail' ? 'הרחבת התפריט' : 'כיווץ התפריט'}" aria-expanded="${S.side !== 'rail'}"><span class="foldic">${ICON.fold}</span><span class="lbl">כיווץ התפריט</span></button>
-    <div class="me" title="${who} · ${esc(S.user.body)}"><span class="avatar">${esc((S.user.name || S.user.body || '?').trim()[0])}</span><span class="lbl"><b>${who}</b><span>${S.sysadmin && !S.viewAs ? 'מנהל מערכת · ' : ''}${esc(S.user.body)}${S.viewAs ? '' : ' · ' + ROLES[S.user.role]}</span></span></div>
+    <div class="me" title="${who} · ${esc(S.user.body)}"><span class="avatar">${esc((S.user.name || S.user.body || '?').trim()[0])}</span><span class="lbl"><b>${who}</b><span>${S.sysadmin && !S.viewAs ? 'כל ההרשאות, בלי שיוך לצוות' : esc(S.user.body)}${S.viewAs || S.sysadmin ? '' : ' · ' + ROLES[S.user.role]}</span></span></div>
   </nav>
   <div class="page">
     <header class="mtop">${logoBtn}<b class="mproj">${inProject ? esc(p.name) : 'מעקב אינטגרציה'}</b><button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
@@ -166,7 +167,7 @@ function render() {
     <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject ? `<span>${esc(p.name)}</span>` : S.tab === 'home' && S.projects.length ? '<span>בחרו פרויקט כדי להיכנס אליו. בפנים רואים רק את מה ששייך לו.</span>' : ''}${seg}${S.tab === 'home' && mgr ? '<button class="btn primary headbtn" data-tab="admin">פרויקט חדש</button>' : ''}</div>
     ${inProject ? statusBar(p) : ''}
     ${inProject ? nudgeBar() : ''}
-    ${inProject && S.data?.undo && !S.viewAs ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
+    ${inProject && S.data?.undo ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
     ${S.tab === 'home' ? viewHome() : S.tab === 'docs' ? viewDocs() : S.tab === 'admin' ? viewAdmin() : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : viewRetro()}
     </main>
   </div>${inProject ? drawer() : ''}</div>`;
@@ -915,11 +916,10 @@ app.addEventListener('change', (e) => {
     if (!list.length) return;
     const big = list.find((f) => f.size > 10 * 1024 * 1024);
     if (big) return toast(`"${big.name}" גדול מדי. הגודל המרבי הוא 10MB`, true);
-    if (S.viewAs) return toast('במצב "צפייה בתור" רק רואים, לא מבצעים פעולות', true);
     toast(list.length > 1 ? `מעלה ${list.length} קבצים...` : 'מעלה את הקובץ...');
     return act(async () => {
       for (const f of list) {
-        const h = { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' };
+        const h = { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream', ...actAs('POST') };
         if (t.dataset.reply) h['X-Reply-To'] = t.dataset.reply;
         if (t.dataset.return) h['X-Return-Body'] = encodeURIComponent(t.dataset.return);
         const r = await fetch(`/api/projects/${t.dataset.lib ? '_library' : S.pid}/steps/${t.dataset.upload}/files`, { method: 'POST', headers: h, body: f });

@@ -55,7 +55,8 @@ async function boot() {
     Object.assign(S, { contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, pending: b.pending || [], users: b.users, holidays: b.holidays, today: b.today });
     S.sysadmin = !!b.sysadmin; S.real = b.user; S.allReal = b.allSteps; S.usersReal = b.users; S.fbReal = b.feedback;
     applyView();
-    if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
+    // פרויקט שלא קיים (נמחק, או קישור ישן): חוזרים למסך הבית במקום לפתוח פרויקט אחר.
+    if (!S.projects.some((p) => p.id === S.pid)) { S.pid = S.projects[0]?.id || null; if (PROJECT_TABS.includes(S.tab)) { S.tab = 'home'; S.drawer = ''; } }
     if (S.pid) await loadProject(); else render();
     tourAuto();
   } catch (e) {

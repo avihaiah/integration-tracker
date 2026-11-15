@@ -98,7 +98,7 @@ const ICON = {
 const SHORT = { home: 'פרויקטים', now: 'עכשיו', map: 'מפה', all: 'שלבים', log: 'יומן', mgmt: 'הנהלה', docs: 'מסמכים', admin: 'ניהול' };
 const PROJECT_TABS = ['now', 'map', 'all', 'log', 'retro'];
 // רוחב פנוי לציר הזמן של מפת הנתיב: רוחב העמוד פחות עמודת שמות הגופים והריפוד של הכרטיס.
-const mapWidth = () => Math.max(320, (document.querySelector('.page main')?.clientWidth || innerWidth - (S.side === 'rail' ? 90 : 270)) - 128 - 66);
+const mapWidth = () => Math.max(320, (document.querySelector('.page main')?.clientWidth || innerWidth - (S.side === 'rail' ? 90 : 270)) - 128 - 82);
 let rsz; window.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (S.tab === 'map' && S.mapView === 'time' && S.data) render(); }, 150); });
 // ---- כתובת לכל מסך: "אחורה" בדפדפן עובד, ואפשר לשלוח קישור לפרויקט או לשלב מסוים ----
 const hashOf = () => { const t = S.tab === 'retro' ? 'all' : S.tab; return PROJECT_TABS.includes(t) && S.pid ? `#/p/${S.pid}/${t}${S.drawer ? '/' + S.drawer : ''}` : `#/${t === 'home' ? '' : t}`; };

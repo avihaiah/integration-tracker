@@ -151,7 +151,8 @@ function routeActions(s, cur, big = '') {
   if (S.user.role !== 'manager' && h !== S.user.body) return `<div class="meta">הכדור אצל ${esc(ballName(h))}. כשיגיע אליכם תקבלו כאן את הפעולה.</div>`;
   const still = isStuck(s, cur, S.holidays, S.today) ? '<button class="btn" data-act="still">עדיין בתהליך</button>' : '';
   if (status === 'todo') return `<button class="btn primary ${big}" data-act="start">${r[1] === CUSTOMER ? 'שלחנו ללקוח' : r[1] ? `התחלנו, הכדור עובר אל ${esc(r[1])}` : 'התחלנו לעבוד על זה'}</button>${dateBtn('התחיל בתאריך אחר', 'start')}`;
-  if (nh) return `<button class="btn primary ${big}" data-act="pass">סיימנו את החלק שלנו, מעבירים אל ${esc(nh)}</button>${still}`;
+  // באמצע המסלול: העברה היום או בתאריך עבר. מנהל האינטגרציה יכול גם לסגור את כל השלב בדיעבד, בלי לעבור תחנה תחנה.
+  if (nh) return `<button class="btn primary ${big}" data-act="pass">סיימנו את החלק שלנו, מעבירים אל ${esc(nh)}</button>${still}${dateBtn('הועבר בתאריך אחר', 'pass')}${S.user.role === 'manager' ? dateBtn('כל השלב הסתיים בתאריך אחר', 'finish') : ''}`;
   return `<button class="btn primary ${big}" data-act="finish">${h === CUSTOMER ? 'הלקוח החזיר תשובה' : r.length > 1 ? 'סגרתי' : 'סיימנו את השלב'}</button>${still}${dateBtn('הסתיים בתאריך אחר', 'finish')}`;
 }
 

@@ -135,7 +135,7 @@ async function stepAction(env, user, pid, sid, body) {
   const stmts = [];
   const at = new Date().toISOString();
   let label = '';
-  const note = (t, kind) => { label = t; stmts.push(logStmt(env.DB, pid, sid, t, kind, user)); };
+  const note = (t, kind, d) => { label = t; stmts.push(logStmt(env.DB, pid, sid, t, kind, user, d)); };
   const par = isPar(sid);
 
   switch (body.action) {
@@ -152,8 +152,10 @@ async function stepAction(env, user, pid, sid, body) {
       const from = holder(d, cur), to = nextHop(d, cur);
       if (!to) return fail(400, 'זו התחנה האחרונה במסלול. נשאר לסגור את השלב');
       if (user.role !== 'manager' && from !== user.body) return fail(403, `הכדור אצל ${from}, לא אצלך`);
+      if (cur.start && date < cur.start) return fail(400, 'ההעברה לפני תחילת השלב');
       stmts.push(saveStep(env.DB, pid, sid, cur, { ball: to }, user, at));
-      note(`${from} סיימו את החלק שלהם, הכדור עבר אל ${to}`, 'ball');
+      // העברה בדיעבד: הרישום ביומן מקבל את התאריך שבו הכדור עבר בפועל.
+      note(`${from} סיימו את החלק שלהם, הכדור עבר אל ${to}` + (date !== today ? ` (${il(date)})` : ''), 'ball', date);
       break;
     }
     case 'finish':

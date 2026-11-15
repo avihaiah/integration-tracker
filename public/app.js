@@ -1,8 +1,8 @@
 import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shared/model.js';
 import { eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
-import { mapSvg, MAP_LEGEND } from '/map.js';
+import { mapTime } from '/map.js';
 
-const S = { drawer: '', dtab: 'log', stepFilter: 'all', openPh: null, sysadmin: false, real: null, viewAs: JSON.parse(sessionStorage.getItem('it.viewas') || 'null'), side: localStorage.getItem('it.side') || 'full', contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: localStorage.getItem('it.tab') || 'now', mine: localStorage.getItem('it.mine') === '1', logRef: '' };
+const S = { drawer: '', dtab: 'log', stepFilter: 'all', openPh: null, sysadmin: false, real: null, viewAs: JSON.parse(sessionStorage.getItem('it.viewas') || 'null'), side: localStorage.getItem('it.side') || 'full', contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: sessionStorage.getItem('it.tab') || 'home', homeTab: localStorage.getItem('it.hometab') || 'tiles', mapView: localStorage.getItem('it.mapview') || 'time', mapDeps: false, mapBase: false, mapPar: false, pending: [], mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d) => (d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '');
@@ -41,7 +41,7 @@ async function call(method, path, body) {
 async function boot() {
   try {
     const b = await call('GET', '/bootstrap');
-    Object.assign(S, { contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, users: b.users, holidays: b.holidays, today: b.today });
+    Object.assign(S, { contacts: b.contacts, feedback: b.feedback, templates: b.templates, library: b.library, allSteps: b.allSteps, user: b.user, projects: b.projects, pending: b.pending || [], users: b.users, holidays: b.holidays, today: b.today });
     S.sysadmin = !!b.sysadmin; S.real = b.user; S.allReal = b.allSteps; S.usersReal = b.users; S.fbReal = b.feedback;
     applyView();
     if (!S.projects.some((p) => p.id === S.pid)) S.pid = S.projects[0]?.id || null;
@@ -59,8 +59,7 @@ async function boot() {
 function applyView() {
   if (!S.sysadmin || !S.viewAs) { S.viewAs = null; S.user = S.real; S.allSteps = S.allReal; S.users = S.usersReal; S.feedback = S.fbReal; return; }
   S.user = { email: '(תצוגה)', name: null, role: S.viewAs.role, body: S.viewAs.body, guide_done: 1 };
-  const mg = S.viewAs.role === 'manager' || S.viewAs.role === 'viewer' || S.viewAs.body === 'הנהלה';
-  S.allSteps = mg ? S.allReal : []; S.users = S.viewAs.role === 'manager' ? S.usersReal : []; S.feedback = null; S.nudge = [];
+  S.allSteps = S.allReal; S.users = S.viewAs.role === 'manager' ? S.usersReal : []; S.feedback = null; S.nudge = [];
 }
 function setView(v) {
   S.viewAs = v; v ? sessionStorage.setItem('it.viewas', JSON.stringify(v)) : sessionStorage.removeItem('it.viewas');
@@ -81,9 +80,10 @@ const ICON = {
   mgmt: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'), docs: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
   admin: svg('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>'),
   eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  home: svg('<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'), back: svg('<path d="M9 6l6 6-6 6"/>'), time: svg('<path d="M4 6h9M8 12h12M4 18h7"/>'), cols: svg('<rect x="4" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="11" rx="1"/><rect x="16" y="4" width="4" height="14" rx="1"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/>'), fold: svg('<path d="M9 6l6 6-6 6"/>'),
 };
-const SHORT = { now: 'עכשיו', map: 'מפה', all: 'שלבים', log: 'יומן', mgmt: 'הנהלה', docs: 'מסמכים', admin: 'ניהול' };
+const SHORT = { home: 'פרויקטים', now: 'עכשיו', map: 'מפה', all: 'שלבים', log: 'יומן', mgmt: 'הנהלה', docs: 'מסמכים', admin: 'ניהול' };
 const PROJECT_TABS = ['now', 'map', 'all', 'log', 'retro'];
 
 async function loadProject(quiet) {
@@ -95,10 +95,20 @@ async function loadProject(quiet) {
   } catch (e) { if (!quiet) toast(e.message, true); }
 }
 
+// רענון שקט של מסך הבית: פרויקטים, מצב השלבים וקבצים שממתינים.
+async function refreshAll() {
+  try {
+    const b = await call('GET', '/bootstrap'), sig = JSON.stringify([b.projects, b.allSteps, b.pending, b.today]);
+    if (sig === refreshAll.sig) return;
+    refreshAll.sig = sig; S.projects = b.projects; S.allReal = S.allSteps = b.allSteps; S.pending = b.pending || []; S.today = b.today;
+    if (S.tab === 'home' && T.i < 0) render();
+  } catch { /* רענון שקט: מתעלמים משגיאה רגעית */ }
+}
+
 const st = () => S.data?.steps || {};
 const E = (s, steps = st()) => eff(s, steps[s.id]); // השלב עם התכנון המותאם לפרויקט
-const ballOf = (s) => st()[s.id]?.ball || s.body || 'מנהל האינטגרציה';
-const isMine = (s) => S.user.role === 'manager' ? (s.body === S.user.body || s.side === 'cust' || s.body === null) || ballOf(s) === S.user.body : s.body === S.user.body || ballOf(s) === S.user.body;
+const ballOf = (s, steps = st()) => steps[s.id]?.ball || s.body || 'מנהל האינטגרציה';
+const isMine = (s, steps = st()) => S.user.role === 'manager' ? (s.body === S.user.body || s.side === 'cust' || s.body === null) || ballOf(s, steps) === S.user.body : s.body === S.user.body || ballOf(s, steps) === S.user.body;
 
 const canMgmt = () => S.user.role === 'manager' || S.user.role === 'viewer' || S.user.body === 'הנהלה';
 function mineCount() {
@@ -109,35 +119,39 @@ function mineCount() {
 }
 // ---- תצוגה ----
 function render() {
-  const p = S.data?.project;
-  const mgr = S.user.role === 'manager';
-  const tabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן'], ...(canMgmt() ? [['mgmt', 'מבט הנהלה']] : []), ['docs', 'מסמכים'], ...(mgr ? [['admin', 'ניהול']] : [])];
-  if (S.tab !== 'retro' && !tabs.some(([k]) => k === S.tab)) S.tab = 'now';
-  if (S.tab === 'retro' && !p) S.tab = 'now';
-  const titles = Object.fromEntries(tabs); titles.retro = 'הזנה בדיעבד';
+  const p = S.data?.project, mgr = S.user.role === 'manager';
+  const ptabs = [['now', 'מה עושים עכשיו'], ['map', 'מפת הנתיב'], ['all', 'כל השלבים'], ['log', 'יומן']];
+  const htabs = [['home', 'הפרויקטים'], ['docs', 'מסמכים'], ...(mgr ? [['admin', 'ניהול']] : [])];
+  const titles = Object.fromEntries([...ptabs, ...htabs]); titles.retro = 'הזנה בדיעבד';
+  if (!titles[S.tab] || (PROJECT_TABS.includes(S.tab) && !p)) S.tab = 'home';
+  // שתי רמות: "כל הפרויקטים" (מסך הבית, מסמכים, ניהול) ו"בתוך פרויקט", שבה התפריט מציג רק את הפרויקט.
   const inProject = PROJECT_TABS.includes(S.tab);
-  const link = ([k, l]) => `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${k === 'now' && mineCount() ? `<span class="tabbadge">${mineCount()}</span>` : ''}</button>`;
-  const group = (title, keys) => { const list = tabs.filter(([k]) => keys.includes(k)); return list.length ? `<div class="navgroup">${title}</div>${list.map(link).join('')}` : ''; };
+  const nWait = waitingAll().length, nMine = inProject ? mineCount() : 0;
+  const link = ([k, l]) => { const n = k === 'now' ? nMine : k === 'home' ? nWait : 0; return `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${n ? `<span class="tabbadge">${n}</span>` : ''}</button>`; };
   const who = S.viewAs ? `תצוגה בתור ${ROLES[S.user.role]}` : esc(S.user.name || S.user.email);
+  const menu = inProject
+    ? `<button class="navlink backlink" data-tab="home" title="חזרה לכל הפרויקטים">${ICON.back}<span class="lbl">כל הפרויקטים</span><span class="short">פרויקטים</span></button>
+       <div class="projbox" title="${esc(p.name)}"><span>נמצאים בפרויקט</span><b>${esc(p.name)}</b></div>${ptabs.map(link).join('')}`
+    : `<div class="navgroup">כל הפרויקטים</div>${htabs.slice(0, 2).map(link).join('')}${mgr ? `<div class="navgroup">מערכת</div>${link(htabs[2])}` : ''}`;
+  const seg = S.tab === 'map' ? `<div class="segctl" role="group" aria-label="תצוגת המפה" data-v="${S.mapView}"><button data-mapview="time" aria-pressed="${S.mapView === 'time'}">${ICON.time}ציר זמן</button><button data-mapview="phase" aria-pressed="${S.mapView === 'phase'}">${ICON.cols}לפי שלבים</button></div>` : '';
   app.innerHTML = `<div class="shell ${S.side === 'rail' ? 'rail' : ''}">
   <nav class="side" aria-label="תפריט ראשי">
     <div class="brand"><img class="logo" src="/logo.png" alt="דואר ישראל"><b class="lbl">מעקב אינטגרציה</b></div>
-    ${S.projects.length ? `<label class="projpick"><span class="lbl">פרויקט</span><select id="proj" aria-label="בחירת פרויקט">${S.projects.map((x) => `<option value="${x.id}" ${x.id === S.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
-    ${group('בפרויקט הזה', ['now', 'map', 'all', 'log'])}${group('כל הפרויקטים', ['mgmt', 'docs'])}${group('מערכת', ['admin'])}
+    ${menu}
     <span class="grow"></span>
     <button class="navlink" id="openguide" title="מדריך">${ICON.help}<span class="lbl">מדריך</span></button>
     <button class="navlink" id="sidefold" title="${S.side === 'rail' ? 'הרחבת התפריט' : 'כיווץ התפריט'}" aria-expanded="${S.side !== 'rail'}"><span class="foldic">${ICON.fold}</span><span class="lbl">כיווץ התפריט</span></button>
     <div class="me" title="${who} · ${esc(S.user.body)}"><span class="avatar">${esc((S.user.name || S.user.body || '?').trim()[0])}</span><span class="lbl"><b>${who}</b><span>${S.sysadmin && !S.viewAs ? 'מנהל מערכת · ' : ''}${esc(S.user.body)}${S.viewAs ? '' : ' · ' + ROLES[S.user.role]}</span></span></div>
   </nav>
   <div class="page">
-    <header class="mtop"><img class="logo" src="/logo.png" alt="דואר ישראל">${S.projects.length ? `<select id="proj2" aria-label="בחירת פרויקט">${S.projects.map((x) => `<option value="${x.id}" ${x.id === S.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : '<b>מעקב אינטגרציה</b>'}<button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
+    <header class="mtop"><img class="logo" src="/logo.png" alt="דואר ישראל"><b class="mproj">${inProject ? esc(p.name) : 'מעקב אינטגרציה'}</b><button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
     ${viewBar()}
-    <main class="${S.tab === 'map' ? 'wide' : ''}">
-    <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject && p ? `<span>${esc(p.name)}</span>` : ''}</div>
-    ${inProject && p ? statusBar(p) : ''}
+    <main class="${S.tab === 'map' || S.tab === 'home' ? 'wide' : ''}">
+    <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject ? `<span>${esc(p.name)}</span>` : S.tab === 'home' && S.projects.length ? '<span>בחרו פרויקט כדי להיכנס אליו. בפנים רואים רק את מה ששייך לו.</span>' : ''}${seg}${S.tab === 'home' && mgr ? '<button class="btn primary headbtn" data-tab="admin">פרויקט חדש</button>' : ''}</div>
+    ${inProject ? statusBar(p) : ''}
     ${inProject ? nudgeBar() : ''}
     ${inProject && S.data?.undo && !S.viewAs ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
-    ${S.tab === 'mgmt' ? viewMgmt() : S.tab === 'docs' ? viewDocs() : !p && S.tab !== 'admin' ? `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלשונית "ניהול".' : ''}</p>` : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : S.tab === 'retro' ? viewRetro() : viewAdmin()}
+    ${S.tab === 'home' ? viewHome() : S.tab === 'docs' ? viewDocs() : S.tab === 'admin' ? viewAdmin() : S.tab === 'now' ? viewNow() : S.tab === 'map' ? viewMap() : S.tab === 'all' ? viewAll() : S.tab === 'log' ? viewLog() : viewRetro()}
     </main>
   </div>${inProject ? drawer() : ''}</div>`;
   if (!document.getElementById('fb')) {
@@ -145,8 +159,52 @@ function render() {
     d.innerHTML = '<div id="fbbox" hidden><b>משהו לא ברור או לא עובד?</b><textarea id="fbtext" rows="4" maxlength="2000" placeholder="כמה מילים מספיקות"></textarea><button class="btn small primary" id="fbsend">שליחה</button></div><button id="fbopen" class="btn small">משוב</button>';
     app.appendChild(d);
   }
-  document.title = (mineCount() ? `(${mineCount()}) ` : '') + 'מעקב אינטגרציה';
+  document.title = (nWait ? `(${nWait}) ` : '') + 'מעקב אינטגרציה';
   tourPos();
+}
+
+// ---- מסך הבית: מה מחכה למשתמש בכל הפרויקטים, וקובייה לכל פרויקט ----
+const stepsOf = (pid) => Object.fromEntries(S.allSteps.filter((x) => x.project_id === pid).map((x) => [x.step_id, x]));
+function waitingAll() {
+  if (!S.user || S.user.role === 'viewer') return [];
+  const out = [];
+  for (const p of S.projects) {
+    const steps = stepsOf(p.id);
+    if (steps.g3?.approved_at) continue;
+    for (const s of STEPS) {
+      const cur = steps[s.id] || {};
+      if (!isMine(s, steps) || !(s.side === 'gate' ? gateState(s, steps) === 'ready' : cur.status === 'doing' || canStart(s, steps))) continue;
+      const u = urgency(s, steps, p.start);
+      out.push({ p, s, level: u.level, text: (u.text || `בתהליך, ${days(elapsed(cur, S.holidays, S.today))}`).replace('מחכה להתחלה כבר', 'מחכה לך כבר') });
+    }
+    for (const f of S.pending.filter((x) => x.project_id === p.id && (S.user.role === 'manager' || x.return_body === S.user.body))) {
+      const w = Math.max(0, workdays(f.at.slice(0, 10), S.today, S.holidays) - 1);
+      out.push({ p, f, level: w >= 2 ? 2 : w >= 1 ? 1 : 0, text: w ? `מחכה למילוי כבר ${days(w)}` : 'צורף היום' });
+    }
+  }
+  return out.sort((a, b) => b.level - a.level);
+}
+const seg5 = (ph, label) => `<span class="seg5" role="img" aria-label="${label}">${ph.map((x) => `<i class="${x.state}"></i>`).join('')}</span>`;
+const GO = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>';
+function viewHome() {
+  const mgr = S.user.role === 'manager', viewer = S.user.role === 'viewer';
+  if (!S.projects.length) return `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלחיצה על "פרויקט חדש".' : ''}</p>`;
+  const tabs = canMgmt() ? `<div class="htabs" role="tablist"><button role="tab" data-hometab="tiles" aria-selected="${S.homeTab !== 'mgmt'}">קוביות הפרויקטים</button><button role="tab" data-hometab="mgmt" aria-selected="${S.homeTab === 'mgmt'}">תצוגת הנהלה</button></div>` : '';
+  if (canMgmt() && S.homeTab === 'mgmt') return tabs + viewMgmt();
+  const wait = waitingAll(), hot = wait.some((w) => w.level === 2);
+  const row = (w) => `<li><button class="wrow" data-open="${w.p.id}"><span class="grow"><b>${w.f ? 'קובץ למילוי: ' + esc(w.f.name) : esc(w.s.name)}</b><span class="when">${esc(w.p.name)} · ${w.f ? `צורף על ידי ${esc(w.f.by || '')}` : w.s.side === 'gate' ? 'שער' : `שלב ${stepNo(w.s)} מתוך ${REAL.length}`}</span></span><span class="urg l${w.level}">${w.level === 2 ? '<span class="dot"></span>דחוף · ' : ''}${w.text}</span><span class="btn primary">לטיפול</span></button></li>`;
+  const waitBox = viewer ? '' : `<section class="minebox waitbox ${hot ? 'hot' : wait.length ? 'warm' : ''}" aria-label="מחכה לך"><div class="minehead"><span class="count">${wait.length}</span><div><b>${wait.length ? 'מחכה לך' : 'אין כרגע משימות שמחכות לך'}</b><div class="when">משימות של ${esc(S.user.body)}, מכל הפרויקטים</div></div></div>${wait.length ? `<ul class="wlist">${wait.map(row).join('')}</ul>` : ''}</section>`;
+  const tile = (p) => {
+    const steps = stepsOf(p.id), ph = phaseInfo(steps), cur = ph.find((x) => x.state === 'cur'), mine = wait.filter((w) => w.p.id === p.id);
+    if (!cur) return `<button class="ptile closed" data-open="${p.id}"><div class="pthead"><b>${esc(p.name)}</b></div>${seg5(ph, 'כל השלבים הושלמו')}<div class="ptfoot"><span class="when">האינטגרציה נסגרה</span><span class="go">צפייה${GO}</span></div></button>`;
+    return `<button class="ptile" data-open="${p.id}"><div class="pthead"><b>${esc(p.name)}</b>${mine.length ? `<span class="badge ${mine.some((w) => w.level === 2) ? 'hot' : 'buf'}">${mine.length === 1 ? 'משימה אחת מחכה לך' : `${mine.length} מחכות לך`}</span>` : ''}</div>
+      <div class="ptcur"><span class="when">השלב הנוכחי</span><b>${cur.name}</b></div>${seg5(ph, `שלב ${cur.i + 1} מתוך ${ph.length}`)}
+      <div class="ptfoot"><span class="when">שלב ${cur.i + 1} מתוך ${ph.length}</span><span class="go">כניסה${GO}</span></div></button>`;
+  };
+  const isClosed = (p) => !!stepsOf(p.id).g3?.approved_at, active = S.projects.filter((p) => !isClosed(p)), closed = S.projects.filter(isClosed);
+  return `${tabs}${waitBox}
+    ${active.length ? `<h2 class="others">פרויקטים פעילים</h2><div class="ptiles">${active.map(tile).join('')}</div>` : ''}
+    ${closed.length ? `<h2 class="others">נסגרו</h2><div class="ptiles">${closed.map(tile).join('')}</div>` : ''}`;
 }
 
 // ---- מדריך למשתמש חדש: עובר על המערכת שלב אחרי שלב. מוצג בכל כניסה עד שלוחצים "דלג על המדריך". ----
@@ -158,17 +216,18 @@ function tourSteps() {
     : `כאן מתחילים. מופיעים רק השלבים שאפשר לפעול בהם עכשיו. בשלב של ${body} לוחצים "התחלנו לעבוד על זה" כשמתחילים, ו"סיימנו את השלב" כשמסיימים. זה כל מה שצריך כדי שכולם יידעו איפה הדברים עומדים.`;
   return [
     { title: 'ברוכים הבאים למעקב האינטגרציה', text: `המערכת מראה איפה כל אינטגרציה של לקוח עומדת, מה כבר נעשה, מה הצעד הבא ואצל מי הוא. נכנסת בתור ${ROLES[r]}, מטעם ${body}. המדריך לוקח כדקה.` },
+    { tab: 'home', sel: '.ptiles', title: 'הפרויקטים', text: 'מסך הבית. קובייה לכל פרויקט, עם השלב שבו הוא נמצא. מעל הקוביות מופיע מה שמחכה לך בכל הפרויקטים. לחיצה על קובייה נכנסת לפרויקט, ומשם רואים רק את מה ששייך לו.' },
     { tab: 'now', sel: '.sumcard', title: 'תמונת המצב', text: 'חמשת השלבים הגדולים של האינטגרציה, מפתיחה עד סגירה: מה הושלם ואיפה אנחנו עכשיו. מתחתם: אצל מי הכדור, מתי צפויה הסגירה, ואיפה אנחנו מול התכנון.' },
-    { tab: 'now', sel: '.side', title: 'התפריט', text: 'מכאן עוברים בין העמודים. למעלה בוחרים פרויקט, ומתחתיו העמודים של אותו פרויקט. אפשר לכווץ את התפריט לפס צר בלחיצה על "כיווץ התפריט".' },
+    { tab: 'now', sel: '.side', title: 'התפריט', text: 'בתוך פרויקט התפריט מציג רק את העמודים שלו. "כל הפרויקטים" למעלה מחזיר למסך הבית. אפשר לכווץ את התפריט לפס צר בלחיצה על "כיווץ התפריט".' },
     { tab: 'now', sel: '[data-tab=now]', title: 'מה עושים עכשיו', text: now },
     { tab: 'now', sel: '[data-tab=now]', title: 'הכדור', text: '"הכדור" הוא מי שצריך לעשות את הצעד הבא. כברירת מחדל הוא אצל הגוף שאחראי על השלב. אם ממתינים למישהו אחר, מעבירים אליו את הכדור מתוך פרטי השלב, וההעברה נרשמת ביומן.' },
-    { tab: 'map', sel: '[data-tab=map]', title: 'מפת הנתיב', text: 'כל הפרויקט בתמונה אחת: מסלול לכל גוף, ציר זמן, וקו מקווקו שמסמן את היום. ירוק הוא בזמן, כתום בתוך המרווח, אדום מעבר למקסימום. מעוין הוא שער: נקודת אישור שבלעדיה לא ממשיכים הלאה.' },
+    { tab: 'map', sel: '[data-tab=map]', title: 'מפת הנתיב', text: 'כל הפרויקט בתמונה אחת, בשתי תצוגות שעוברים ביניהן למעלה. "ציר זמן": מסלול לכל גוף על לוח השנה, עם קו שמסמן את היום. "לפי שלבים": חמשת השלבים הגדולים זה לצד זה, ובכל אחד התחנות לפי הסדר. מעוין הוא שער: נקודת אישור שבלעדיה לא ממשיכים הלאה.' },
     { tab: 'all', sel: '[data-tab=all]', title: 'כל השלבים', text: 'כל השלבים, מקובצים לפי חמשת השלבים הגדולים. לחיצה על שלב פותחת את הפרטים שלו: פעילות, קבצים ופעולות. למעלה אפשר לסנן, למשל רק את השלבים של הגוף שלך.' },
     { tab: 'log', sel: '[data-tab=log]', title: 'יומן', text: 'כל פעולה נרשמת כאן לבד, עם שם ותאריך. אפשר גם להוסיף הערה חופשית לכל שלב, למשל למה משהו מתעכב.' },
-    ...(canMgmt() ? [{ tab: 'mgmt', sel: '[data-tab=mgmt]', title: 'מבט הנהלה', text: 'כרטיס לכל פרויקט: באיזה שלב הוא, מה פתוח עכשיו ואצל מי, מה מעכב, ומתי הוא צפוי להיסגר מול התכנון.' }] : []),
+    ...(canMgmt() ? [{ tab: 'home', sel: '.htabs', title: 'תצוגת הנהלה', text: 'במסך הבית, הלשונית "תצוגת הנהלה" מציגה שורה לכל פרויקט: באיזה שלב הוא, אצל מי הכדור, מתי הוא צפוי להיסגר מול התכנון, ומה דורש תשומת לב.' }] : []),
     { tab: 'docs', sel: '[data-tab=docs]', title: 'מסמכים', text: 'נהלים, מסמכי API ותבניות שמשותפים לכל הפרויקטים.' },
-    ...(r === 'manager' ? [{ tab: 'admin', sel: '[data-tab=admin]', title: 'ניהול', text: 'פתיחת פרויקט חדש, הוספת משתמשים ושליחת הזמנות, וימי חג. הלשונית הזאת מופיעה רק למנהל האינטגרציה.' }] : []),
-    { title: 'זהו, אפשר להתחיל', text: 'המדריך יופיע שוב בכניסה הבאה, עד שתלחצו "דלג על המדריך". אחרי זה אפשר לפתוח אותו בכל רגע בלחצן "מדריך" למעלה.' },
+    ...(r === 'manager' ? [{ tab: 'admin', sel: '[data-tab=admin]', title: 'ניהול', text: 'פתיחת פרויקט חדש, הוספת משתמשים ושליחת הזמנות, וימי חג. העמוד הזה מופיע רק למנהל האינטגרציה.' }] : []),
+    { tab: 'home', title: 'זהו, אפשר להתחיל', text: 'המדריך יופיע שוב בכניסה הבאה, עד שתלחצו "דלג על המדריך". אחרי זה אפשר לפתוח אותו בכל רגע בלחצן "מדריך" למעלה.' },
   ];
 }
 function tourShow(i) {
@@ -236,7 +295,7 @@ function statusBar(p) {
   const sum = summary(p, st(), S.holidays, S.today), ph = phaseInfo();
   const doing = STEPS.filter((s) => st()[s.id]?.status === 'doing');
   const readyGate = STEPS.find((s) => s.side === 'gate' && gateState(s, st()) === 'ready');
-  let balls = [...new Set([...doing.map(ballOf), ...(readyGate ? [readyGate.body || 'מנהל האינטגרציה'] : [])])];
+  let balls = [...new Set([...doing.map((s) => ballOf(s)), ...(readyGate ? [readyGate.body || 'מנהל האינטגרציה'] : [])])];
   if (!balls.length) balls = [...new Set(STEPS.filter((x) => canStart(x, st())).map((x) => x.body))];
   const planClose = schedule(p, {}, S.holidays, 'opt', p.start).g3.end, closeNow = sum.closed ? st().g3.approved_at : sum.closeEarly;
   const delay = closeNow > planClose ? workdays(planClose, closeNow, S.holidays) - 1 : 0;
@@ -371,18 +430,18 @@ function riskBlock() {
 }
 
 // דחיפות: כמה זמן המשימה מחכה אצל הגוף. 0 רגיל, 1 לשים לב, 2 דחוף.
-function urgency(s) {
-  const cur = st()[s.id] || {}, status = cur.status || 'todo';
+function urgency(s, steps = st(), start = S.data.project.start) {
+  const cur = steps[s.id] || {}, status = cur.status || 'todo';
   if (s.side === 'gate') {
-    const since = s.deps.map((d) => st()[d]?.end).filter(Boolean).sort().pop();
+    const since = s.deps.map((d) => steps[d]?.end).filter(Boolean).sort().pop();
     const w = since ? Math.max(0, workdays(since, S.today, S.holidays) - 1) : 0;
     return { level: w >= 2 ? 2 : w >= 1 ? 1 : 0, text: w ? `ממתין לאישור כבר ${days(w)}` : 'מוכן לאישור מהיום' };
   }
   if (status === 'doing') {
-    const el = elapsed(cur, S.holidays, S.today), z = zone(E(s), el);
+    const el = elapsed(cur, S.holidays, S.today), z = zone(E(s, steps), el);
     return { level: z === 'over' ? 2 : z === 'buf' ? 1 : 0, text: z === 'over' ? `חורג מהמקסימום: פתוח ${days(el)}` : z === 'buf' ? `עבר את התכנון: פתוח ${days(el)}` : '' };
   }
-  const since = s.deps.map((d) => st()[d]?.end || st()[d]?.approved_at).filter(Boolean).sort().pop() || S.data.project.start;
+  const since = s.deps.map((d) => steps[d]?.end || steps[d]?.approved_at).filter(Boolean).sort().pop() || start;
   const w = Math.max(0, workdays(since, S.today, S.holidays) - 1);
   return { level: w >= 2 ? 2 : w >= 1 ? 1 : 0, text: w ? `מחכה להתחלה כבר ${days(w)}` : 'נפתח היום' };
 }
@@ -457,7 +516,7 @@ function viewNow() {
   const doing = STEPS.filter((s) => st()[s.id]?.status === 'doing' && !stuck.includes(s));
   const next = STEPS.filter((s) => canStart(s, st()));
   const open = [...stuck, ...gates, ...doing, ...next], closed = !!st().g3?.approved_at, viewer = S.user.role === 'viewer';
-  const mine = viewer ? [] : open.filter(isMine), rest = open.filter((s) => !mine.includes(s));
+  const mine = viewer ? [] : open.filter((s) => isMine(s)), rest = open.filter((s) => !mine.includes(s));
   const urgent = mine.filter((s) => stuck.includes(s) || urgency(s).level === 2).length, pend = viewer ? '' : pendingFiles(), n = mineCount();
   let empty = '';
   if (!viewer && !mine.length && !pend) {
@@ -512,39 +571,45 @@ function drawer() {
     </aside></div>`;
 }
 
-// פס עליון במפת הנתיב: חמשת שלבי־העל על ציר אחד, ברוחב יחסי למשך, עם תאריכים ומצב.
-function mapStrip() {
-  const p = S.data.project, sum = summary(p, st(), S.holidays, S.today), R = sum.opt;
-  const planClose = schedule(p, {}, S.holidays, 'opt', p.start).g3.end;
-  const closeNow = sum.closed ? st().g3.approved_at : sum.closeEarly;
-  const delay = closeNow > planClose ? workdays(planClose, closeNow, S.holidays) - 1 : 0;
-  const d2 = (d) => `${Number(d.slice(8))}.${Number(d.slice(5, 7))}`;
-  const ph = PHASES.map((name, i) => {
-    const list = STEPS.filter((x) => x.phase === i), real = list.filter((x) => x.side !== 'gate');
-    const from = list.map((x) => R[x.id].start).sort()[0], to = list.map((x) => R[x.id].end).sort().pop();
-    const done = real.filter((x) => st()[x.id]?.status === 'done').length, gate = list.find((x) => x.side === 'gate');
-    const complete = done === real.length && (!gate || st()[gate.id]?.approved_at);
-    const started = real.some((x) => (st()[x.id]?.status || 'todo') !== 'todo');
-    return { name, from, to, len: Math.max(1, workdays(from, to, S.holidays)), done, n: real.length, state: complete ? 'done' : started ? 'cur' : 'todo', gate };
-  });
-  const firstOpen = ph.find((x) => x.state !== 'done'); if (firstOpen) firstOpen.state = 'cur'; // השלב הראשון שלא הושלם הוא הנוכחי
-  return `<div class="strip">
-    <div class="stripfacts"><div><span>נפתח</span><b>${fmt(p.start)}</b></div><div><span>${sum.closed ? 'נמשך' : 'היום'}</span><b>יום עבודה ${workdays(p.start, sum.closed ? closeNow : S.today, S.holidays)}</b></div><div><span>${sum.closed ? 'נסגר' : 'צפי סגירה'}</span><b>${fmt(closeNow)}</b></div><div><span>תכנון מקורי</span><b>${fmt(planClose)}</b></div><div class="${delay ? 'late' : 'fine'}"><span>מול התכנון</span><b>${delay ? `${days(delay)} מאוחר יותר` : 'בזמן'}</b></div></div>
-    <div class="stripbar">${ph.map((x) => `<div class="seg ${x.state}" style="flex:${x.len}"><div class="segbar"></div><b>${x.name}</b><span>${d2(x.from)} עד ${d2(x.to)}</span><span>${x.done} מתוך ${x.n} שלבים${x.gate ? ` · ${st()[x.gate.id]?.approved_at ? 'השער אושר' : 'שער בסוף'}` : ''}</span></div>`).join('')}</div></div>`;
-}
 function planForm() {
   const s = def(S.planEdit), cur = st()[s.id] || {}, e = E(s);
   return `<form class="planform" id="planform"><b>שינוי התכנון: ${esc(s.name)}</b><span class="when">${esc(s.body)} · בייסליין: ${plan(s)}</span>
     <div class="row"><label>מינימום, ימי עבודה<input type="number" name="min" min="0" max="90" required value="${e.min}"></label><label>מקסימום, ימי עבודה<input type="number" name="max" min="0" max="90" value="${e.max ?? ''}" ${s.max == null ? 'placeholder="ללא"' : 'required'}></label>
     ${(cur.status || 'todo') === 'todo' ? `<label>לא להתחיל לפני<input type="date" name="start" min="${S.data.project.start}" value="${cur.plan_start || ''}"></label>` : ''}</div>
     <div class="row"><button class="btn primary">שמירה</button>${cur.plan_min != null || cur.plan_max != null || cur.plan_start ? '<button type="button" class="btn" id="planreset">החזרה לבייסליין</button>' : ''}<button type="button" class="btn" data-planedit="">ביטול</button></div>
-    <span class="when">השינוי חל רק על הפרויקט הזה. כל השלבים שאחריו זזים בהתאם, והקו הדק במפה ממשיך להראות את התכנון המקורי.</span></form>`;
+    <span class="when">השינוי חל רק על הפרויקט הזה. כל השלבים שאחריו זזים בהתאם, והכפתור "תכנון מקורי" במפה ממשיך להראות את התכנון המקורי.</span></form>`;
+}
+// תצוגת "לפי שלבים": חמשת שלבי־העל כעמודות, ובכל אחת התחנות לפי הסדר. שלבים עם אותן תלויות מקובצים כ"במקביל".
+function viewPhases() {
+  const R = summary(S.data.project, st(), S.holidays, S.today).opt, ph = phaseInfo();
+  const who = (s) => (s.side === 'cust' ? 'הלקוח' : s.body || 'מנהל האינטגרציה');
+  const dot = (s) => { const c = st()[s.id] || {}; if (s.side === 'gate') return 'g' + (c.approved_at ? ' d' : gateState(s, st()) === 'ready' ? ' w' : ''); return (c.status === 'done' ? 'd' : c.status === 'doing' ? 'c' : canStart(s, st()) ? 'w' : '') + (s.side === 'cust' ? ' k' : ''); };
+  const sub = (s) => { const c = st()[s.id] || {}; return s.side === 'gate' ? (c.approved_at ? `אושר ב־${d2(c.approved_at)}` : gateState(s, st()) === 'ready' ? 'ממתין לאישור' : 'נקודת אישור') : c.status === 'done' ? `הושלם ב־${d2(c.end)}` : (c.status || 'todo') === 'todo' && !canStart(s, st()) ? plan(E(s)) : stepPill(s)[0]; };
+  const cols = ph.map((x) => {
+    const list = STEPS.filter((s) => s.phase === x.i), from = list.map((s) => R[s.id].start).sort()[0], to = list.map((s) => R[s.id].end).sort().pop();
+    const groups = [];
+    for (const s of list) { const k = s.side === 'gate' ? 'g' + s.id : s.deps.join(','), g = groups[groups.length - 1]; g && g.k === k ? g.items.push(s) : groups.push({ k, items: [s] }); }
+    const stations = groups.map((g) => {
+      if (g.items.length === 1) { const s = g.items[0]; return `<li><button class="stn" data-open-step="${s.id}"><i class="sdot ${dot(s)}"></i><span class="grow"><b>${esc(s.name)}</b><span class="when">${esc(who(s))} · ${sub(s)}</span></span></button></li>`; }
+      const same = g.items.every((s) => s.short === g.items[0].short), all = (f) => g.items.every(f), any = (f) => g.items.some(f), stat = (s) => st()[s.id]?.status;
+      const gd = all((s) => stat(s) === 'done') ? 'd' : any((s) => stat(s) === 'doing') ? 'c' : any((s) => canStart(s, st())) ? 'w' : '';
+      return `<li class="stn grp"><i class="sdot ${gd}"></i><div class="pargrp"><em>${g.items.length} במקביל${same ? ': ' + esc(g.items[0].short) : ''}</em>${g.items.map((s) => `<button class="prow" data-open-step="${s.id}"><i class="sdot sm ${dot(s)}"></i><span class="grow"><span>${esc(same ? who(s) : s.short)}</span><small>${same ? sub(s) : esc(who(s))}</small></span></button>`).join('')}</div></li>`;
+    }).join('');
+    return `<section class="phcol ${x.state}" aria-label="${x.name}"><div class="phhd"><span class="phnum">${x.state === 'done' ? CHECK : x.i + 1}</span><div><b>${x.name}</b><span class="when">${x.state === 'todo' ? 'צפי: ' : ''}${from === to ? d2(from) : `${d2(from)} עד ${d2(to)}`}${x.state === 'done' ? ' · הושלם' : x.state === 'cur' ? ' · כאן נמצאים' : ''}</span></div></div><ul class="stns">${stations}</ul></section>`;
+  }).join('');
+  const pd = (p) => { const c = st()[p.id]?.status; return c === 'done' ? 'd' : c === 'doing' ? 'c' : ''; };
+  const leg = [['d', 'הושלם'], ['c', 'פתוח עכשיו'], ['w', 'מחכה להתחלה'], ['', 'מתוכנן'], ['k', 'אצל הלקוח'], ['g', 'שער']];
+  return `<div class="phcols">${cols}</div>
+    <section class="parstrip" aria-label="משימות מקבילות"><b>משימות מקבילות</b>${PAR.map((p) => `<button class="parchip" data-open-step="${p.id}"><i class="sdot sm ${pd(p)}"></i>${esc(p.name)} · ${esc(p.body)}</button>`).join('')}</section>
+    <div class="row legend2">${leg.map(([c, l]) => `<span><i class="sdot sm ${c}"></i>${l}</span>`).join('')}</div>`;
 }
 function viewMap() {
   const mgr = S.user.role === 'manager';
-  return `${mapStrip()}<div class="panel"><div class="row legend"><b>מפת הנתיב</b>${MAP_LEGEND.map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}<span><i class="gate"></i>שער</span></div>
-    <div class="mapwrap">${mapSvg(S.data.project, st(), S.holidays, S.today)}</div>
-    ${S.planEdit ? planForm() : `<div class="mapdetail" id="mapdetail">בחרו שלב במפה.${mgr ? ' לחיצה על שלב שעוד לא הושלם מאפשרת לשנות לו את הזמנים ואת המרווח.' : ''}</div>`}</div>`;
+  if (S.mapView === 'phase') return `<div id="mapbody" class="mapbody">${viewPhases()}</div>`;
+  const leg = [['dn', 'הושלם'], ['cu', 'פתוח עכשיו'], ['fu', 'מתוכנן'], ['k fu', 'אצל הלקוח'], ['sb', 'במרווח'], ['so', 'חורג מהמקסימום']];
+  return `<div id="mapbody" class="mapbody"><div class="panel"><div class="row legend2">${leg.map(([c, l]) => `<span><i class="lsw ${c}"></i>${l}</span>`).join('')}<span><i class="lsw gate"></i>שער</span><span style="flex:1"></span><button class="chipbtn" data-maptog="mapDeps" aria-pressed="${S.mapDeps}">קווי תלות</button><button class="chipbtn" data-maptog="mapBase" aria-pressed="${S.mapBase}">תכנון מקורי</button></div>
+    <div class="mapwrap">${mapTime(S.data.project, st(), S.holidays, S.today, { deps: S.mapDeps, base: S.mapBase, par: S.mapPar, phases: phaseInfo() })}</div>
+    ${S.planEdit ? planForm() : `<div class="mapdetail" id="mapdetail">לחיצה על שלב במפה מציגה את הפרטים שלו.${mgr ? ' בשלב שעוד לא הושלם אפשר גם לשנות את הזמנים ואת המרווח.' : ''}</div>`}</div></div>`;
 }
 function mapDetail(id) {
   const s = def(id), cur = st()[id] || {}, lab = { todo: 'לא התחיל', doing: 'בתהליך', done: 'הושלם' };
@@ -666,35 +731,25 @@ function overview() {
 }
 const statusClass = { 'נסגר': 'todo', 'בסיכון': 'over', 'לשים לב': 'buf', 'במסלול': 'ok' };
 const statusOrder = { 'בסיכון': 0, 'לשים לב': 1, 'במסלול': 2, 'נסגר': 3 };
-function mgmtCard(r) {
-  const s = r.sum, pct = Math.round((r.done / r.n) * 100), bufPct = Math.min(100, s.pct);
-  const open = [
-    ...r.gatesReady.map((g) => `<li><span class="badge buf">שער ממתין לאישור</span> ${esc(g.name)} · ${esc(g.body || 'מנהל האינטגרציה')}</li>`),
-    ...r.doing.map((d) => { const c = r.steps[d.id], el = elapsed(c, S.holidays, S.today), z = d.side === 'cust' ? 'cust' : zone(E(d, r.steps), el); return `<li><span class="badge ${z}">${z === 'over' ? 'חורג' : z === 'buf' ? 'במרווח' : z === 'cust' ? 'אצל הלקוח' : 'בזמן'}</span> ${esc(d.name)} · הכדור אצל ${esc(c.ball || d.body)} · פתוח ${days(el)} (תכנון: ${plan(E(d, r.steps))})</li>`; }),
-  ];
-  return `<div class="mcard ${statusClass[r.status]}">
-    <div class="mhead"><div><a href="#" data-open="${r.p.id}" class="mname">${esc(r.p.name)}</a><div class="when">נפתח ב־${fmt(r.p.start)} · ${s.closed ? 'נמשך' : 'יום עבודה'} ${r.total}${r.last ? ` · עדכון אחרון ${fmt(r.last.d)}, ${esc(r.last.by || '')}` : ''}</div></div><span class="badge big ${statusClass[r.status]}">${r.status}</span></div>
-    <div class="mphases">${r.phases.map((ph) => `<div class="mph ${ph.state}"><div class="bar"></div><b>${ph.name}</b><span>${ph.done} מתוך ${ph.n}</span></div>`).join('')}</div>
-    <div class="mgrid">
-      <div class="mbox"><div class="k">${s.closed ? 'נסגר בתאריך' : 'צפי סגירה'}</div><div class="v">${r.close}</div><div class="when">תכנון מקורי: ${fmt(r.planClose)}${r.delay ? ` · <b class="late">${s.closed ? 'איחור' : 'עיכוב צפוי'} של ${days(r.delay)}</b>` : ' · בזמן'}</div></div>
-      <div class="mbox"><div class="k">התקדמות</div><div class="v">${r.done} מתוך ${r.n} שלבים</div><div class="meter"><i style="width:${pct}%"></i></div></div>
-      <div class="mbox"><div class="k">מרווח בצד שלנו</div><div class="v">נוצלו ${Math.min(s.used, s.span)} מתוך ${s.span} ימים</div><div class="meter ${s.pct < 50 ? 'ok' : s.pct < 100 ? 'buf' : 'over'}"><i style="width:${bufPct}%"></i></div></div>
-      <div class="mbox"><div class="k">ימי עבודה עד כה</div><div class="v">אצלנו ${r.ours} · אצל הלקוח ${r.cust}</div><div class="when">בייסליין לצד שלנו: 9 עד 20 ימי עבודה</div></div>
-    </div>
-    ${s.closed ? '' : `<div class="mcols"><div><h4>פתוח עכשיו</h4>${open.length ? `<ul>${open.join('')}</ul>` : '<div class="when">אין שלב בתהליך. ממתין להתחלת השלב הבא.</div>'}${r.nextGate ? `<div class="when">אבן הדרך הבאה: ${esc(r.nextGate.name)}, צפוי ב־${fmt(r.nextGateDate)}</div>` : ''}</div>
-      <div><h4>מה דורש תשומת לב</h4>${r.rk.length ? `<ul>${r.rk.slice(0, 3).map((x) => `<li class="l${x.level}">${esc(x.text)}</li>`).join('')}</ul>` : '<div class="when">אין כרגע חריגות.</div>'}</div></div>`}
-  </div>`;
+// תצוגת הנהלה: שורה לכל פרויקט, ממוינת לפי חומרה. לחיצה על שורה נכנסת לפרויקט.
+function mgmtRow(r) {
+  const s = r.sum, open = [...r.doing, ...r.gatesReady];
+  const balls = [...new Set(open.map((d) => (d.side === 'gate' ? d.body || 'מנהל האינטגרציה' : r.steps[d.id]?.ball || d.body)))].map((b) => (b === CUSTOMER ? 'הלקוח' : b));
+  const maxEl = Math.max(0, ...r.doing.map((d) => elapsed(r.steps[d.id], S.holidays, S.today) || 0));
+  const close = s.closed ? d2(r.steps.g3.approved_at) : s.closeEarly === s.closeLate ? d2(s.closeEarly) : `${d2(s.closeEarly)} עד ${d2(s.closeLate)}`;
+  return `<button class="mrow" role="row" data-open="${r.p.id}">
+    <span><b class="mname">${esc(r.p.name)}</b><span><span class="badge ${statusClass[r.status]}">${r.status}</span></span></span>
+    <span>${seg5(r.phases, r.phase)}<span class="when"><b>${r.phase}</b> · ${r.done} מתוך ${r.n} שלבים</span></span>
+    <span><b>${s.closed ? 'אין, נסגר' : esc(balls.join(', ') || 'ממתין להתחלה')}</b><span class="when">${s.closed ? '' : r.gatesReady.length ? 'שער ממתין לאישור' : maxEl ? `פתוח ${days(maxEl)}` : ''}</span></span>
+    <span><b>${close}</b><span class="when">תכנון מקורי: ${d2(r.planClose)}</span></span>
+    <span class="${r.delay ? 'late' : 'fine'}"><b>${r.delay ? `${days(r.delay)} מאוחר` : 'בזמן'}</b></span>
+    <span>${r.rk.length && !s.closed ? `<span>${esc(r.rk[0].text)}</span>${r.rk.length > 1 ? `<span class="when">ועוד ${r.rk.length - 1}</span>` : ''}` : '<span class="when">אין</span>'}</span></button>`;
 }
 function viewMgmt() {
-  if (!canMgmt()) return '<p class="empty">מבט ההנהלה פתוח למנהל האינטגרציה ולהנהלה בלבד.</p>';
   const rows = overview().sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || b.delay - a.delay);
   const count = (k) => rows.filter((r) => r.status === k).length;
-  if (!rows.length) return '<p class="empty">אין עדיין פרויקטים.</p>';
-  return `<div class="msum"><div><b>${rows.length - count('נסגר')}</b><span>פרויקטים פעילים</span></div><div class="over"><b>${count('בסיכון')}</b><span>בסיכון</span></div><div class="buf"><b>${count('לשים לב')}</b><span>לשים לב</span></div><div class="ok"><b>${count('במסלול')}</b><span>במסלול</span></div><div><b>${count('נסגר')}</b><span>נסגרו</span></div><span style="flex:1"></span><button class="btn" id="copymgmt">העתקת סיכום למייל</button></div>
-    ${rows.map(mgmtCard).join('')}`;
-}
-function mgmtText() {
-  return 'סיכום אינטגרציות, ' + fmt(S.today) + '\n\n' + overview().map((r) => `${r.p.name}: ${r.status}. שלב: ${r.phase}, הושלמו ${r.done} מתוך ${r.n} שלבים. ${r.sum.closed ? 'נסגר בתאריך' : 'צפי סגירה'}: ${r.close}${r.delay ? ` (${days(r.delay)} אחרי התכנון המקורי)` : ''}.${r.doing.length ? ' פתוח עכשיו: ' + r.doing.map((d) => `${d.name} אצל ${r.steps[d.id].ball || d.body}`).join(', ') + '.' : ''}${r.next ? ' לשים לב: ' + r.next + '.' : ''}`).join('\n\n');
+  return `<div class="msum"><div><b>${rows.length - count('נסגר')}</b><span>פרויקטים פעילים</span></div><div class="over"><b>${count('בסיכון')}</b><span>בסיכון</span></div><div class="buf"><b>${count('לשים לב')}</b><span>לשים לב</span></div><div class="ok"><b>${count('במסלול')}</b><span>במסלול</span></div><div><b>${count('נסגר')}</b><span>נסגרו</span></div></div>
+    <div class="mtablewrap"><div class="mtable" role="table" aria-label="כל הפרויקטים"><div class="mrow mhd" role="row"><span>פרויקט</span><span>התקדמות</span><span>הכדור אצל</span><span>צפי סגירה</span><span>מול התכנון</span><span>דורש תשומת לב</span></div>${rows.map(mgmtRow).join('')}</div></div>`;
 }
 function statusText() {
   const p = S.data.project, sum = summary(p, st(), S.holidays, S.today);
@@ -757,7 +812,7 @@ app.addEventListener('click', (e) => {
   const os = t.closest('[data-open-step]');
   if (os) { e.preventDefault(); S.drawer = os.dataset.openStep; S.dtab = os.dataset.dtab || 'log'; render(); document.querySelector('.drawer [data-drawerclose]')?.focus(); return; }
   const nav = t.closest('[data-tab]');
-  if (nav) { S.drawer = ''; S.tab = nav.dataset.tab; localStorage.setItem('it.tab', S.tab); render(); document.querySelector('.page')?.scrollTo?.(0, 0); return; }
+  if (nav) { S.drawer = ''; S.tab = nav.dataset.tab; sessionStorage.setItem('it.tab', S.tab); if (S.tab === 'home') refreshAll(); render(); document.querySelector('.page')?.scrollTo?.(0, 0); return; }
   if (t.closest('#sidefold')) { S.side = S.side === 'rail' ? 'full' : 'rail'; localStorage.setItem('it.side', S.side); return render(); }
   if (t.id === 'vaoff') return setView(null);
   if (t.closest('#openguide') || t.closest('#openguide2')) return tourShow(0);
@@ -800,7 +855,18 @@ app.addEventListener('click', (e) => {
     return stepPost(sid, { action: a }, said ? `${said}: ${def(sid).name}` : undefined);
   }
   if (t.dataset.dismiss) { S.dismissed.push(S.pid + ':' + t.dataset.dismiss); localStorage.setItem('it.dismiss', JSON.stringify(S.dismissed.slice(-200))); return render(); }
-  if (t.dataset.open) { e.preventDefault(); S.pid = t.dataset.open; localStorage.setItem('it.pid', S.pid); S.tab = 'now'; S.data = null; S.retro = null; return loadProject(); }
+  const op = t.closest('[data-open]');
+  if (op) { e.preventDefault(); S.pid = op.dataset.open; localStorage.setItem('it.pid', S.pid); S.tab = 'now'; sessionStorage.setItem('it.tab', 'now'); S.data = null; S.retro = null; S.nudge = []; S.planEdit = ''; S.drawer = ''; S.openPh = null; return loadProject().then(() => scrollTo(0, 0)); }
+  if (t.dataset.hometab) { S.homeTab = t.dataset.hometab; localStorage.setItem('it.hometab', S.homeTab); return render(); }
+  const mv = t.closest('[data-mapview]');
+  if (mv) {
+    // מעבר בין תצוגות המפה בלי לבנות את כל העמוד מחדש, כדי שהמעבר יהיה חלק.
+    S.mapView = mv.dataset.mapview; localStorage.setItem('it.mapview', S.mapView); S.planEdit = '';
+    const ctl = mv.parentElement; ctl.dataset.v = S.mapView; ctl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === mv));
+    document.getElementById('mapbody').outerHTML = viewMap(); return;
+  }
+  if (t.dataset.maptog) { S[t.dataset.maptog] = !S[t.dataset.maptog]; return render(); }
+  if (t.closest('[data-mappar]')) { S.mapPar = !S.mapPar; return render(); }
   if (t.dataset.nudge) { const n = S.nudge[Number(t.dataset.nudge)], m = nudgeMail(n); return openMail(bodyMails(n.body), m.subject, m.body); }
   if (t.id === 'nudgeclose') { S.nudge = []; return render(); }
   if (t.id === 'fbopen') { document.getElementById('fbbox').hidden = !document.getElementById('fbbox').hidden; if (!document.getElementById('fbbox').hidden) document.getElementById('fbtext').focus(); return; }
@@ -816,7 +882,6 @@ app.addEventListener('click', (e) => {
   if (t.id === 'retrofill') { S.retro = { ...S.retro, ...Object.fromEntries(Object.entries(autofill(S.data.project, S.retro, S.holidays)).map(([k, v]) => [k, { ...S.retro[k], ...v }])) }; for (const k in S.retro) for (const f of ['start', 'end', 'approved_at']) if (S.retro[k][f] > S.today) S.retro[k][f] = S.today; return render(); }
   if (t.id === 'retrosave') return act(async () => { await call('POST', `/projects/${S.pid}/retro`, { items: retroChanges() }); S.retro = null; S.tab = 'all'; }, 'נשמר');
   if (t.id === 'copystatus') return copy(statusText(), 'דוח הסטטוס הועתק');
-  if (t.id === 'copymgmt') return copy(mgmtText(), 'הסיכום הועתק');
   if (t.id === 'qsave') { const v = document.getElementById('qnote').value.trim(); return v ? act(() => call('POST', `/projects/${S.pid}/log`, { ref: 'projlog', t: v }), 'נרשם ביומן') : null; }
   if (t.dataset.deluser) { const em = t.dataset.deluser; return ask(`להסיר את ${em}?`, 'המשתמש לא יוכל יותר לראות נתונים במערכת. הפעולות שכבר רשם נשארות ביומן.', 'הסרה').then((ok) => ok && act(() => call('DELETE', '/users/' + encodeURIComponent(em)), 'הוסר')); }
   if (t.dataset.delhol) return act(() => call('PUT', '/holidays', { holidays: S.holidays.filter((d) => d !== t.dataset.delhol) }), 'עודכן');
@@ -872,7 +937,7 @@ app.addEventListener('keydown', (e) => {
 // רענון שקט כל חצי דקה, רק כשלא מקלידים.
 setInterval(() => {
   const a = document.activeElement;
-  if (S.pid && document.visibilityState === 'visible' && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]') && S.tab !== 'retro' && T.i < 0) loadProject(true);
+  if ((S.pid || S.tab === 'home') && document.visibilityState === 'visible' && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]') && S.tab !== 'retro' && T.i < 0) (S.tab === 'home' ? refreshAll() : loadProject(true));
 }, 30000);
 
 boot();

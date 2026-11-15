@@ -393,14 +393,16 @@ async function api(request, env, url) {
     const projects = (await env.DB.prepare('SELECT * FROM projects ORDER BY created_at DESC').all()).results;
     // מבט ההנהלה: רק למנהל האינטגרציה, לתפקיד צפייה ולמי שמסווג כהנהלה.
     const mgmt = manager || user.role === 'viewer' || user.body === 'הנהלה';
-    const allSteps = mgmt ? (await env.DB.prepare('SELECT * FROM steps').all()).results : [];
+    // מסך הבית מציג לכל משתמש את השלב הנוכחי של כל פרויקט ואת מה שמחכה לו, ולכן מצב השלבים נשלח לכולם (כל משתמש רשום רואה את כל הפרויקטים).
+    const allSteps = (await env.DB.prepare('SELECT * FROM steps').all()).results;
+    const pending = (await env.DB.prepare('SELECT id, project_id, step_id, name, by, at, return_body FROM files f WHERE return_body IS NOT NULL AND project_id != ? AND NOT EXISTS (SELECT 1 FROM files x WHERE x.reply_to = f.id) ORDER BY id').bind(LIB).all()).results;
     const users = manager ? (await env.DB.prepare('SELECT * FROM users ORDER BY body, email').all()).results : [];
     const contacts = (await env.DB.prepare('SELECT email, name, body FROM users ORDER BY body').all()).results;
     const owner = !!env.ADMIN_EMAIL && user.email === env.ADMIN_EMAIL.toLowerCase();
     const feedback = owner ? (await env.DB.prepare('SELECT * FROM feedback ORDER BY done, id DESC LIMIT 200').all()).results : null;
     const library = (await env.DB.prepare('SELECT id, name, size, by, at FROM files WHERE project_id = ? ORDER BY name').bind(LIB).all()).results;
     const templates = (await env.DB.prepare('SELECT * FROM templates').all()).results.map((t) => ({ ...t, file_ids: JSON.parse(t.file_ids) }));
-    return json({ user, projects, allSteps, users, library, templates, contacts, feedback, sysadmin: owner, holidays: await holidays(env.DB), today: todayIL() });
+    return json({ user, projects, allSteps, pending, mgmt, users, library, templates, contacts, feedback, sysadmin: owner, holidays: await holidays(env.DB), today: todayIL() });
   }
 
   if (path === '/projects' && m === 'POST') {

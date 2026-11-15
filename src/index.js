@@ -89,7 +89,7 @@ async function currentUser(request, env) {
   if (owner) {
     try {
       const as = JSON.parse(decodeURIComponent(request.headers.get('X-Act-As') || 'null'));
-      if (as && ROLES[as.role] && BODIES.includes(as.body)) user = { ...user, role: as.role, body: as.body, name: `${user.name || user.email} בשם ${as.body}`, acting: true };
+      if (as && ROLES[as.role] && BODIES.includes(as.body)) user = { ...user, role: as.role, body: as.body, name: `${user.name || user.email} בשם ${as.body}`, acting: true, owner: false }; // בתור משתמש אחר: בדיוק ההרשאות שלו, בלי זכויות מנהל המערכת
     } catch { /* כותרת לא תקינה: ממשיכים כמנהל המערכת עצמו */ }
   }
   return { email, user };

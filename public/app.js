@@ -14,6 +14,16 @@ function toast(msg, err, undo) {
   t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button id="toastundo">ביטול</button>' : ''}`; t.className = 'show' + (err ? ' err' : '');
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = ''), err ? 6000 : undo ? 7000 : 2800);
 }
+// פרויקט חדש מתוך מסך הבית: חלונית קטנה עם שם ותאריך, בלי לעבור לעמוד הניהול.
+function newProjectDialog() {
+  const d = document.createElement('div'); d.className = 'dlgwrap';
+  d.innerHTML = `<form class="dlg" role="dialog" aria-modal="true" aria-label="פרויקט חדש"><b>פרויקט חדש</b><label>שם הלקוח או הפרויקט<input type="text" name="name" required maxlength="80"></label><label>תאריך פתיחה<input type="date" name="start" required value="${S.today}"></label><p>אם הפרויקט כבר רץ, אפשר לבחור תאריך עבר ולהשלים את השלבים ב"הזנה בדיעבד".</p><div class="row"><button class="btn primary">פתיחה</button><button type="button" class="btn" data-no>ביטול</button></div></form>`;
+  const done = () => { d.remove(); document.removeEventListener('keydown', key); };
+  const key = (e) => { if (e.key === 'Escape') done(); };
+  d.addEventListener('click', (e) => { if (e.target.dataset.no !== undefined || e.target === d) done(); });
+  d.addEventListener('submit', (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); done(); act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; S.drawer = ''; }, 'הפרויקט נפתח'); });
+  document.addEventListener('keydown', key); document.body.appendChild(d); d.querySelector('input').focus();
+}
 // חלון אישור של המערכת, במקום החלון של הדפדפן.
 function ask(title, text, okLabel = 'אישור') {
   return new Promise((res) => {
@@ -86,6 +96,26 @@ const ICON = {
 };
 const SHORT = { home: 'פרויקטים', now: 'עכשיו', map: 'מפה', all: 'שלבים', log: 'יומן', mgmt: 'הנהלה', docs: 'מסמכים', admin: 'ניהול' };
 const PROJECT_TABS = ['now', 'map', 'all', 'log', 'retro'];
+// ---- כתובת לכל מסך: "אחורה" בדפדפן עובד, ואפשר לשלוח קישור לפרויקט או לשלב מסוים ----
+const hashOf = () => { const t = S.tab === 'retro' ? 'all' : S.tab; return PROJECT_TABS.includes(t) && S.pid ? `#/p/${S.pid}/${t}${S.drawer ? '/' + S.drawer : ''}` : `#/${t === 'home' ? '' : t}`; };
+function readHash() {
+  const m = location.hash.match(/^#\/p\/([\w-]+)\/(\w+)(?:\/(\w+))?$/);
+  if (m) return { pid: m[1], tab: m[2], drawer: m[3] || '' };
+  return location.hash ? { tab: location.hash.replace(/^#\/?/, '') || 'home', drawer: '' } : null;
+}
+let urlReady = false;
+function syncUrl() {
+  const h = hashOf();
+  if (location.hash !== h) urlReady && location.hash ? history.pushState(null, '', h) : history.replaceState(null, '', h);
+  urlReady = true;
+}
+{ const h0 = readHash(); if (h0) { if (h0.pid) S.pid = h0.pid; S.tab = h0.tab; S.drawer = h0.drawer; } }
+window.addEventListener('popstate', () => {
+  const h = readHash() || { tab: 'home', drawer: '' };
+  S.tab = h.tab; S.drawer = h.drawer || ''; S.retro = null; sessionStorage.setItem('it.tab', S.tab);
+  if (h.pid && h.pid !== S.pid && S.projects.some((x) => x.id === h.pid)) { S.pid = h.pid; localStorage.setItem('it.pid', S.pid); S.data = null; S.nudge = []; S.planEdit = ''; return loadProject(); }
+  render();
+});
 
 async function loadProject(quiet) {
   try {
@@ -141,7 +171,7 @@ function render() {
   if (!titles[S.tab] || (PROJECT_TABS.includes(S.tab) && !p)) S.tab = 'home';
   // שתי רמות: "כל הפרויקטים" (מסך הבית, מסמכים, ניהול) ו"בתוך פרויקט", שבה התפריט מציג רק את הפרויקט.
   const inProject = PROJECT_TABS.includes(S.tab);
-  const nWait = waitingAll().length, nMine = inProject ? mineCount() : 0;
+  const nWait = waitingAll().filter((w) => !w.cust).length, nMine = inProject ? mineCount() : 0;
   const link = ([k, l]) => { const n = k === 'now' ? nMine : k === 'home' ? nWait : 0; return `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${n ? `<span class="tabbadge">${n}</span>` : ''}</button>`; };
   const who = S.viewAs ? `בתור ${ROLES[S.user.role]}` : esc(S.user.name || S.user.email);
   const menu = inProject
@@ -164,7 +194,7 @@ function render() {
     <header class="mtop">${logoBtn}<b class="mproj">${inProject ? esc(p.name) : 'מעקב אינטגרציה'}</b><button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
     ${viewBar()}
     <main class="${S.tab === 'map' || S.tab === 'home' ? 'wide' : ''}">
-    <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject ? `<span>${esc(p.name)}</span>` : S.tab === 'home' && S.projects.length ? '<span>בחרו פרויקט כדי להיכנס אליו. בפנים רואים רק את מה ששייך לו.</span>' : ''}${seg}${S.tab === 'home' && mgr ? '<button class="btn primary headbtn" data-tab="admin">פרויקט חדש</button>' : ''}</div>
+    <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject ? `<span>${esc(p.name)}</span>` : S.tab === 'home' && S.projects.length ? '<span>בחרו פרויקט כדי להיכנס אליו. בפנים רואים רק את מה ששייך לו.</span>' : ''}${seg}${S.tab === 'home' && mgr ? '<button class="btn primary headbtn" id="quicknew">פרויקט חדש</button>' : ''}</div>
     ${inProject ? statusBar(p) : ''}
     ${inProject ? nudgeBar() : ''}
     ${inProject && S.data?.undo ? `<div class="undo row"><span>הפעולה האחרונה שלך: ${esc(S.data.undo)}</span><button class="btn small" id="undo">ביטול הפעולה</button></div>` : ''}
@@ -177,6 +207,7 @@ function render() {
     app.appendChild(d);
   }
   document.title = (nWait ? `(${nWait}) ` : '') + 'מעקב אינטגרציה';
+  syncUrl();
   tourPos();
 }
 
@@ -213,14 +244,24 @@ function viewHome() {
   const row = (w) => `<li><button class="wrow" data-open="${w.p.id}"><span class="grow"><b>${w.f ? 'קובץ למילוי: ' + esc(w.f.name) : esc(w.s.name)}</b><span class="when">${esc(w.p.name)} · ${w.f ? `צורף על ידי ${esc(w.f.by || '')}` : w.s.side === 'gate' ? 'שער' : `שלב ${stepNo(w.s)} מתוך ${REAL.length}`}</span></span><span class="urg l${w.level}">${w.level === 2 ? '<span class="dot"></span>דחוף · ' : ''}${w.text}</span><span class="btn primary">לטיפול</span></button></li>`;
   const custRow = (w) => `<li><button class="wrow" data-open="${w.p.id}"><span class="grow"><b>${esc(w.s.name)}</b><span class="when">${esc(w.p.name)} · שלב ${stepNo(w.s)} מתוך ${REAL.length}</span></span><span class="urg l0">ממתין ללקוח ${days(elapsed(stepsOf(w.p.id)[w.s.id], S.holidays, S.today) || 1)}</span><span class="btn">לעדכון</span></button></li>`;
   const waitBox = viewer ? '' : `<section class="minebox waitbox ${hot ? 'hot' : wait.length ? 'warm' : ''}" aria-label="מחכה לך"><div class="minehead"><span class="count">${wait.length}</span><div><b>${wait.length ? 'מחכה לך' : 'אין כרגע משימות שמחכות לך'}</b><div class="when">משימות של ${esc(S.user.body)}, מכל הפרויקטים</div></div></div>${wait.length ? `<ul class="wlist">${wait.map(row).join('')}</ul>` : ''}</section>${custList.length ? `<section class="minebox custbox" aria-label="ממתין ללקוח"><div class="minehead"><span class="count">${custList.length}</span><div><b>ממתין ללקוח</b><div class="when">הכדור לא אצלכם. כשהלקוח מחזיר תשובה, מעדכנים כאן</div></div></div><ul class="wlist">${custList.map(custRow).join('')}</ul></section>` : ''}`;
+  // שורת מצב לכל קובייה: בזמן או באיחור מול התכנון, ואצל מי הכדור.
+  const info = Object.fromEntries(S.projects.map((p) => {
+    const steps = stepsOf(p.id), sum = summary(p, steps, S.holidays, S.today), planClose = schedule(p, {}, S.holidays, 'opt', p.start).g3.end;
+    const delay = sum.closeEarly > planClose ? workdays(planClose, sum.closeEarly, S.holidays) - 1 : 0;
+    const gate = STEPS.find((x) => x.side === 'gate' && gateState(x, steps) === 'ready');
+    let balls = [...new Set([...STEPS.filter((x) => x.side !== 'gate' && steps[x.id]?.status === 'doing').map((x) => ballName(ballOf(x, steps))), ...(gate ? [gate.body || 'מנהל האינטגרציה'] : [])])];
+    if (!balls.length) balls = [...new Set(STEPS.filter((x) => canStart(x, steps)).map((x) => ballOf(x, steps)))];
+    return [p.id, { delay, balls }];
+  }));
   const tile = (p) => {
-    const steps = stepsOf(p.id), ph = phaseInfo(steps), cur = ph.find((x) => x.state === 'cur'), mine = wait.filter((w) => w.p.id === p.id);
+    const steps = stepsOf(p.id), ph = phaseInfo(steps), cur = ph.find((x) => x.state === 'cur'), mine = wait.filter((w) => w.p.id === p.id), { delay, balls } = info[p.id];
     if (!cur) return `<button class="ptile closed" data-open="${p.id}"><div class="pthead"><b>${esc(p.name)}</b></div>${seg5(ph, 'כל השלבים הושלמו')}<div class="ptfoot"><span class="when">האינטגרציה נסגרה</span><span class="go">צפייה${GO}</span></div></button>`;
     return `<button class="ptile" data-open="${p.id}"><div class="pthead"><b>${esc(p.name)}</b>${mine.length ? `<span class="badge ${mine.some((w) => w.level === 2) ? 'hot' : 'buf'}">${mine.length === 1 ? 'משימה אחת מחכה לך' : `${mine.length} מחכות לך`}</span>` : ''}</div>
       <div class="ptcur"><span class="when">השלב הנוכחי</span><b>${cur.name}</b></div>${seg5(ph, `שלב ${cur.i + 1} מתוך ${ph.length}`)}
+      <div class="ptstat ${delay ? 'late' : 'fine'}"><b>${delay ? `${days(delay)} באיחור` : 'בזמן'}</b><span class="when">${balls.length ? (balls[0] === 'ממתין ללקוח' && balls.length === 1 ? 'ממתין ללקוח' : 'הכדור אצל ' + esc(balls.slice(0, 2).join(', ')) + (balls.length > 2 ? ` ועוד ${balls.length - 2}` : '')) : ''}</span></div>
       <div class="ptfoot"><span class="when">שלב ${cur.i + 1} מתוך ${ph.length}</span><span class="go">כניסה${GO}</span></div></button>`;
   };
-  const isClosed = (p) => !!stepsOf(p.id).g3?.approved_at, active = S.projects.filter((p) => !isClosed(p)), closed = S.projects.filter(isClosed);
+  const isClosed = (p) => !!stepsOf(p.id).g3?.approved_at, nMine = (p) => wait.filter((w) => w.p.id === p.id).length, active = S.projects.filter((p) => !isClosed(p)).sort((a, b) => info[b.id].delay - info[a.id].delay || nMine(b) - nMine(a)), closed = S.projects.filter(isClosed);
   return `${tabs}${waitBox}
     ${active.length ? `<h2 class="others">פרויקטים פעילים</h2><div class="ptiles">${active.map(tile).join('')}</div>` : ''}
     ${closed.length ? `<h2 class="others">נסגרו</h2><div class="ptiles">${closed.map(tile).join('')}</div>` : ''}`;
@@ -394,7 +435,7 @@ const bodyMails = (b) => S.contacts.filter((c) => c.body === b && c.email !== S.
 function nudgeMail(n) {
   const p = S.data.project.name;
   return { subject: `מעקב אינטגרציה, ${p}: ${n.what}`,
-    body: ['היי,', '', `באינטגרציה של ${p}: ${n.what}.`, `זה מחכה עכשיו לטיפול של ${n.body}.`, '', `לכניסה למערכת: ${location.origin}`, '', 'תודה,' + (me1() ? '\n' + me1() : '')].join('\n') };
+    body: ['היי,', '', `באינטגרציה של ${p}: ${n.what}.`, `זה מחכה עכשיו לטיפול של ${n.body}.`, '', `קישור ישיר: ${location.origin}/#/p/${S.pid}/now`, '', 'תודה,' + (me1() ? '\n' + me1() : '')].join('\n') };
 }
 // מה מחכה כרגע אצל גופים אחרים. משמש להשוואה לפני ואחרי פעולה.
 function waitingElsewhere() {
@@ -551,7 +592,7 @@ function viewNow() {
 
 // ---- פרטי שלב בלוח צד: מצב, פעולות, פעילות, קבצים ומייל מוכן במקום אחד ----
 function drawer() {
-  if (!S.drawer || !S.data) return '';
+  if (!S.drawer || !S.data || !def(S.drawer)) return '';
   const s = def(S.drawer), cur = st()[s.id] || {}, gate = s.side === 'gate', par = PAR.includes(s), status = cur.status || 'todo';
   const edit = canEdit(S.user, s, cur), el = elapsed(cur, S.holidays, S.today), e = gate || par ? s : E(s), [pt, pc] = stepPill(s);
   const kicker = gate ? `שער · ${PHASES[s.phase]}` : par ? `משימה מקבילה, לא חוסמת את הנתיב · ${esc(s.body)}` : `שלב ${stepNo(s)} מתוך ${REAL.length} · ${PHASES[s.phase]} · ${esc(s.body)}`;
@@ -580,7 +621,7 @@ function drawer() {
       ${entries.length ? `<ul class="timeline">${entries.map((l) => `<li><i class="${dot[l.kind] || ''}"></i><div><div>${esc(l.t)}</div><div class="when">${fmt(l.d)} · ${esc(l.by || '')}</div></div></li>`).join('')}</ul>` : '<div class="when">עוד אין פעילות בשלב הזה.</div>'}`;
   return `<div class="drawerwrap"><div class="backdrop" data-drawerclose></div>
     <aside class="drawer" data-step="${s.id}" role="dialog" aria-modal="true" aria-label="פרטי השלב ${esc(s.name)}">
-      <div class="dhead"><div class="grow"><div class="kicker">${kicker}</div><h2>${esc(s.name)}</h2><span class="badge ${pc}">${pt}</span>${s.tag ? ` <span class="badge ${s.required ? 'req' : 'flex'}">${s.tag}</span>` : ''}</div><button class="iconbtn" data-drawerclose aria-label="סגירה">${I2.x}</button></div>
+      <div class="dhead"><div class="grow"><div class="kicker">${kicker}</div><h2>${esc(s.name)}</h2><span class="badge ${pc}">${pt}</span>${s.tag ? ` <span class="badge ${s.required ? 'req' : 'flex'}">${s.tag}</span>` : ''}</div><button class="btn small" id="copylink" title="קישור ישיר לשלב הזה, לשליחה במייל או בהודעה">העתקת קישור</button><button class="iconbtn" data-drawerclose aria-label="סגירה">${I2.x}</button></div>
       ${planbox}
       ${actions ? `<div class="dactions">${actions}</div>` : edit ? '' : `<div class="when">רק ${esc(s.side === 'cust' ? 'מנהל האינטגרציה' : s.body || 'מנהל האינטגרציה')} מעדכן את השלב הזה.</div>`}
       <div class="dtabs" role="tablist"><button role="tab" data-dtabset="log" aria-selected="${tab === 'log'}">פעילות${entries.length ? ` (${entries.length})` : ''}</button><button role="tab" data-dtabset="files" aria-selected="${tab === 'files'}">קבצים${nFiles ? ` (${nFiles})` : ''}</button>${tpl ? `<button role="tab" data-dtabset="mail" aria-selected="${tab === 'mail'}">מייל מוכן</button>` : ''}</div>
@@ -707,10 +748,11 @@ function viewRetro() {
       <td><input type="date" max="${S.today}" data-f="end" value="${r.end}" ${dis} ${r.status === 'done' ? '' : 'hidden'}></td><td class="err">${err}</td></tr>`;
   };
   const n = retroChanges().length;
-  const bad = [...STEPS, ...PAR].some((s) => retroError(s, rows[s.id]));
+  const errs = [...STEPS, ...PAR].map((s) => [s, retroError(s, rows[s.id])]).filter((x) => x[1]), bad = errs.length > 0;
   return `<h2>הזנה בדיעבד: ${esc(S.data.project.name)}</h2>
     <p class="empty" style="padding:0 0 .5rem">מסמנים לכל שלב איפה הוא עומד ומתי. שלב שהושלם אפשר להשאיר בלי תאריכים אם לא זוכרים. תאריך מוקדם מפתיחת הפרויקט יקדים אותה אוטומטית.</p>
     <div class="row" style="margin-bottom:.75rem"><button class="btn primary" id="retrosave" ${n && !bad ? '' : 'disabled'}>שמירת ${n} שינויים</button><button class="btn" id="retrofill">השלמת תאריכים חסרים לפי התכנון</button><button class="btn" id="retrocancel">ביטול</button></div>
+    ${bad ? `<div class="retroerr"><b>אי אפשר לשמור עדיין.</b> ${errs.length === 1 ? 'צריך לתקן שורה אחת' : `צריך לתקן ${errs.length} שורות`}:<ul>${errs.map(([x, e]) => `<li><button class="linkbtn" data-jump="${x.id}">${esc(x.name)}</button>: ${e}</li>`).join('')}</ul></div>` : ''}
     <div class="tablewrap"><table><thead><tr><th>שלב</th><th>מצב</th><th>התחיל</th><th>הסתיים</th><th></th></tr></thead><tbody>
     ${PHASES.map((ph, i) => `<tr class="phase"><td colspan="5">${ph}</td></tr>` + STEPS.filter((x) => x.phase === i).map(line).join('')).join('')}
     <tr class="phase"><td colspan="5">משימות מקבילות</td></tr>${PAR.map(line).join('')}</tbody></table></div>`;
@@ -823,6 +865,9 @@ app.addEventListener('click', (e) => {
   // "בתאריך אחר": פותחים את לוח השנה בלחיצה על כל הכפתור, לא רק על האייקון הקטן שבתוכו.
   const db = t.closest('.datebtn');
   if (db) { const inp = db.querySelector('input[type=date]'); try { inp.showPicker(); e.preventDefault(); } catch { inp.focus(); } return; }
+  if (t.id === 'copylink') return navigator.clipboard.writeText(location.href).then(() => toast('הקישור הועתק'), () => toast('לא הצלחתי להעתיק. אפשר להעתיק משורת הכתובת', true));
+  if (t.id === 'quicknew') return newProjectDialog();
+  if (t.dataset.jump) { const row = document.querySelector(`tr[data-r="${t.dataset.jump}"]`); row?.scrollIntoView({ block: 'center', behavior: 'smooth' }); row?.querySelector('input:not([hidden]), select')?.focus({ preventScroll: true }); return; }
   if (t.closest('[data-drawerclose]')) { S.drawer = ''; return render(); }
   if (t.dataset.dtabset) { S.dtab = t.dataset.dtabset; return render(); }
   if (t.dataset.filter) { S.stepFilter = t.dataset.filter; return render(); }
@@ -900,7 +945,7 @@ app.addEventListener('click', (e) => {
   if (t.id === 'undo') return act(() => call('POST', `/projects/${S.pid}/undo`, {}), 'הפעולה בוטלה');
   if (t.id === 'openretro') { S.retro = null; S.tab = 'retro'; return render(); }
   if (t.id === 'retrocancel') { S.retro = null; S.tab = 'all'; return render(); }
-  if (t.id === 'retrofill') { S.retro = { ...S.retro, ...Object.fromEntries(Object.entries(autofill(S.data.project, S.retro, S.holidays)).map(([k, v]) => [k, { ...S.retro[k], ...v }])) }; for (const k in S.retro) for (const f of ['start', 'end', 'approved_at']) if (S.retro[k][f] > S.today) S.retro[k][f] = S.today; return render(); }
+  if (t.id === 'retrofill') { S.retro = { ...S.retro, ...Object.fromEntries(Object.entries(autofill(S.data.project, S.retro, S.holidays)).map(([k, v]) => [k, { ...S.retro[k], ...v }])) }; for (const x of PAR) { const r = S.retro[x.id]; if (r && r.status !== 'todo') { if (!r.start) r.start = S.data.project.start; if (r.status === 'done' && !r.end) r.end = r.start; } } for (const k in S.retro) for (const f of ['start', 'end', 'approved_at']) if (S.retro[k][f] > S.today) S.retro[k][f] = S.today; return render(); }
   if (t.id === 'retrosave') return act(async () => { await call('POST', `/projects/${S.pid}/retro`, { items: retroChanges() }); S.retro = null; S.tab = 'all'; }, 'נשמר');
   if (t.id === 'copystatus') return copy(statusText(), 'דוח הסטטוס הועתק');
   if (t.id === 'qsave') { const v = document.getElementById('qnote').value.trim(); return v ? act(() => call('POST', `/projects/${S.pid}/log`, { ref: 'projlog', t: v }), 'נרשם ביומן') : null; }

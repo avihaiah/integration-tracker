@@ -393,3 +393,4 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 @media (max-width: 820px) { .side .projbox { display: none; } .pagehead .segctl, .headbtn { margin-inline-start: 0; } .segctl { width: 100%; } .wrow .btn { display: none; } .backlink { font-size: .72rem; } }
 
 .logobtn { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; display: block; align-self: flex-start; border-radius: 8px; } .logobtn:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; } .shell.rail .logobtn { align-self: center; }
+.custbox { margin-top: .9rem; } .custbox .count { background: #e6efff; color: #1f56b3; } .custbox .wrow .btn { background: var(--card); }

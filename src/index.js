@@ -1,5 +1,5 @@
 // מעקב אינטגרציה: Worker אחד שמגיש את הממשק ואת ה-API. נתונים ב-D1, כניסה דרך Cloudflare Access.
-import { STEPS, PAR, BODIES, ROLES, CUSTOMER, def, isPar, canEdit } from '../public/shared/model.js';
+import { STEPS, PAR, BODIES, ROLES, CUSTOMER, def, isPar, canEdit, holder, nextHop } from '../public/shared/model.js';
 import { todayIL, isComplete, canStart, gateState } from '../public/shared/calc.js';
 
 const SCHEMA = [
@@ -128,21 +128,34 @@ async function stepAction(env, user, pid, sid, body) {
     case 'start':
       if (d.side === 'gate') return fail(400, 'שער מאשרים, לא מתחילים');
       if (!par && !canStart(d, st)) return fail(409, 'אי אפשר להתחיל: שלב קודם או שער עוד לא הושלמו');
-      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'doing', start: date, end: null, still_at: null }, user, at));
-      note(`השלב התחיל (${il(date)})`, 'status');
+      // הכדור עובר מיד לתחנה השנייה במסלול הקבוע של השלב (אם יש), למשל מצוות היבוא אל שליחים או אל המתנה ללקוח.
+      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'doing', start: date, end: null, still_at: null, ball: (d.route || [])[1] || null }, user, at));
+      note(`השלב התחיל (${il(date)})` + ((d.route || [])[1] ? `, הכדור עבר אל ${d.route[1] === CUSTOMER ? 'המתנה ללקוח' : d.route[1]}` : ''), 'status');
       break;
+    case 'pass': {
+      // העברת הכדור לתחנה הבאה במסלול הקבוע. רק מי שמחזיק בכדור, או מנהל האינטגרציה.
+      if (cur.status !== 'doing') return fail(400, 'השלב לא בתהליך');
+      const from = holder(d, cur), to = nextHop(d, cur);
+      if (!to) return fail(400, 'זו התחנה האחרונה במסלול. נשאר לסגור את השלב');
+      if (user.role !== 'manager' && from !== user.body) return fail(403, `הכדור אצל ${from}, לא אצלך`);
+      stmts.push(saveStep(env.DB, pid, sid, cur, { ball: to }, user, at));
+      note(`${from} סיימו את החלק שלהם, הכדור עבר אל ${to}`, 'ball');
+      break;
+    }
     case 'finish':
       if (d.side === 'gate') return fail(400, 'שער מאשרים, לא מסיימים');
       if (!par && (cur.status || 'todo') === 'todo' && !canStart(d, st)) return fail(409, 'אי אפשר לסיים: שלב קודם או שער עוד לא הושלמו');
       if (cur.start && date < cur.start) return fail(400, 'הסיום לפני ההתחלה');
-      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'done', start: cur.start || date, end: date, still_at: null }, user, at));
+      // חבר צוות סוגר שלב רק כשהכדור אצלו ובתחנה האחרונה במסלול. מנהל האינטגרציה רשאי תמיד.
+      if (user.role !== 'manager' && cur.status === 'doing' && (holder(d, cur) !== user.body || nextHop(d, cur))) return fail(409, nextHop(d, cur) ? `השלב עוד לא הגיע לתחנה האחרונה במסלול. הכדור אצל ${holder(d, cur)}` : `הכדור אצל ${holder(d, cur)}, לא אצלך`);
+      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'done', start: cur.start || date, end: date, still_at: null, ball: null }, user, at));
       note(`השלב הסתיים (${il(date)})`, 'status');
       break;
     case 'reset': {
       const after = STEPS.filter((s) => s.deps.includes(sid)).some((s) =>
         s.side === 'gate' ? st[s.id]?.approved_at : (st[s.id]?.status || 'todo') !== 'todo');
       if (after) return fail(409, 'אי אפשר להחזיר: שלב או שער שתלויים בו כבר התקדמו');
-      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'todo', start: null, end: null, exp: null, still_at: null }, user, at));
+      stmts.push(saveStep(env.DB, pid, sid, cur, { status: 'todo', start: null, end: null, exp: null, still_at: null, ball: null }, user, at));
       note('השלב הוחזר ל"לא התחיל"', 'status');
       break;
     }
@@ -163,7 +176,7 @@ async function stepAction(env, user, pid, sid, body) {
     case 'ball': {
       const to = body.to;
       if (to !== CUSTOMER && !BODIES.includes(to)) return fail(400, 'גוף לא מוכר');
-      const from = cur.ball || d.body || '';
+      const from = holder(d, cur) || d.body || '';
       if (to === from) return json({ ok: true });
       stmts.push(saveStep(env.DB, pid, sid, cur, { ball: to }, user, at));
       note(`הכדור עבר אל ${to}` + (from ? ` (מ${from})` : ''), 'ball');
@@ -301,9 +314,9 @@ async function retro(env, user, pid, body) {
       const start = it.start || null, end = it.end || null;
       if (it.status === 'doing' && !start) return fail(400, `"${d.name}": שלב בתהליך צריך תאריך התחלה`);
       if (start && end && end < start) return fail(400, `"${d.name}": הסיום לפני ההתחלה`);
-      patch = it.status === 'todo' ? { status: 'todo', start: null, end: null, exp: null, still_at: null }
-        : it.status === 'doing' ? { status: 'doing', start, end: null, still_at: null }
-        : { status: 'done', start: start || end, end, still_at: null };
+      patch = it.status === 'todo' ? { status: 'todo', start: null, end: null, exp: null, still_at: null, ball: null }
+        : it.status === 'doing' ? { status: 'doing', start, end: null, still_at: null, ball: cur.status === 'doing' ? cur.ball ?? null : (d.route || [])[1] || null }
+        : { status: 'done', start: start || end, end, still_at: null, ball: null };
     }
     for (const x of [patch.start, patch.end, patch.approved_at]) if (x && x < earliest) earliest = x;
     next[it.id] = { ...cur, ...patch };

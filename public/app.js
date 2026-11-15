@@ -1,4 +1,4 @@
-import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, def, canEdit } from '/shared/model.js';
+import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, IMPORT, def, canEdit, holder, nextHop } from '/shared/model.js';
 import { eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, projectStatus, autofill, workdays } from '/shared/calc.js';
 import { mapTime } from '/map.js';
 
@@ -107,8 +107,22 @@ async function refreshAll() {
 
 const st = () => S.data?.steps || {};
 const E = (s, steps = st()) => eff(s, steps[s.id]); // השלב עם התכנון המותאם לפרויקט
-const ballOf = (s, steps = st()) => steps[s.id]?.ball || s.body || 'מנהל האינטגרציה';
-const isMine = (s, steps = st()) => S.user.role === 'manager' ? (s.body === S.user.body || s.side === 'cust' || s.body === null) || ballOf(s, steps) === S.user.body : s.body === S.user.body || ballOf(s, steps) === S.user.body;
+// אצל מי הכדור לפי המסלול הקבוע של השלב. שער: אצל מי שמאשר אותו.
+const ballOf = (s, steps = st()) => (s.side === 'gate' ? s.body : holder(s, steps[s.id]) || s.body) || 'מנהל האינטגרציה';
+const ballName = (b) => (b === CUSTOMER ? 'ממתין ללקוח' : b);
+// הלקוח אינו שחקן במערכת: שלב שממתין לו אינו משימה של אף אחד, אלא במעקב של מנהל האינטגרציה.
+const custWait = (s, steps = st()) => s.side !== 'gate' && steps[s.id]?.status === 'doing' && holder(s, steps[s.id]) === CUSTOMER;
+const tracksCust = () => S.user.role === 'manager' || S.user.body === IMPORT;
+const isMine = (s, steps = st()) => s.side === 'gate' ? s.body === S.user.body || (s.body === null && S.user.role === 'manager') : !custWait(s, steps) && ballOf(s, steps) === S.user.body;
+// לחצני הפעולה של שלב לפי המסלול: פתיחה, העברה לתחנה הבאה, או סגירה בתחנה האחרונה.
+function routeActions(s, cur, big = '') {
+  const status = cur.status || 'todo', r = s.route || [s.body], h = holder(s, cur), nh = nextHop(s, cur);
+  if (S.user.role !== 'manager' && h !== S.user.body) return `<div class="meta">הכדור אצל ${esc(ballName(h))}. כשיגיע אליכם תקבלו כאן את הפעולה.</div>`;
+  const still = isStuck(s, cur, S.holidays, S.today) ? '<button class="btn" data-act="still">עדיין בתהליך</button>' : '';
+  if (status === 'todo') return `<button class="btn primary ${big}" data-act="start">${r[1] === CUSTOMER ? 'שלחנו ללקוח' : r[1] ? `התחלנו, הכדור עובר אל ${esc(r[1])}` : 'התחלנו לעבוד על זה'}</button>${dateBtn('התחיל בתאריך אחר', 'start')}`;
+  if (nh) return `<button class="btn primary ${big}" data-act="pass">סיימנו את החלק שלנו, מעבירים אל ${esc(nh)}</button>${still}`;
+  return `<button class="btn primary ${big}" data-act="finish">${h === CUSTOMER ? 'הלקוח החזיר תשובה' : r.length > 1 ? 'סגרתי' : 'סיימנו את השלב'}</button>${still}${dateBtn('הסתיים בתאריך אחר', 'finish')}`;
+}
 
 const canMgmt = () => S.user.role === 'manager' || S.user.role === 'viewer' || S.user.body === 'הנהלה';
 function mineCount() {
@@ -175,9 +189,10 @@ function waitingAll() {
     if (steps.g3?.approved_at) continue;
     for (const s of STEPS) {
       const cur = steps[s.id] || {};
-      if (!isMine(s, steps) || !(s.side === 'gate' ? gateState(s, steps) === 'ready' : cur.status === 'doing' || canStart(s, steps))) continue;
+      const cw = custWait(s, steps) && tracksCust();
+      if (!cw && (!isMine(s, steps) || !(s.side === 'gate' ? gateState(s, steps) === 'ready' : cur.status === 'doing' || canStart(s, steps)))) continue;
       const u = urgency(s, steps, p.start);
-      out.push({ p, s, level: u.level, text: (u.text || `בתהליך, ${days(elapsed(cur, S.holidays, S.today))}`).replace('מחכה להתחלה כבר', 'מחכה לך כבר') });
+      out.push({ p, s, cust: cw, level: u.level, text: (u.text || `בתהליך, ${days(elapsed(cur, S.holidays, S.today))}`).replace('מחכה להתחלה כבר', 'מחכה לך כבר') });
     }
     for (const f of S.pending.filter((x) => x.project_id === p.id && (S.user.role === 'manager' || x.return_body === S.user.body))) {
       const w = Math.max(0, workdays(f.at.slice(0, 10), S.today, S.holidays) - 1);
@@ -193,9 +208,10 @@ function viewHome() {
   if (!S.projects.length) return `<p class="empty">אין עדיין פרויקטים.${mgr ? ' פותחים פרויקט בלחיצה על "פרויקט חדש".' : ''}</p>`;
   const tabs = canMgmt() ? `<div class="htabs" role="tablist"><button role="tab" data-hometab="tiles" aria-selected="${S.homeTab !== 'mgmt'}">קוביות הפרויקטים</button><button role="tab" data-hometab="mgmt" aria-selected="${S.homeTab === 'mgmt'}">תצוגת הנהלה</button></div>` : '';
   if (canMgmt() && S.homeTab === 'mgmt') return tabs + viewMgmt();
-  const wait = waitingAll(), hot = wait.some((w) => w.level === 2);
+  const waitAll = waitingAll(), wait = waitAll.filter((w) => !w.cust), custList = waitAll.filter((w) => w.cust), hot = wait.some((w) => w.level === 2);
   const row = (w) => `<li><button class="wrow" data-open="${w.p.id}"><span class="grow"><b>${w.f ? 'קובץ למילוי: ' + esc(w.f.name) : esc(w.s.name)}</b><span class="when">${esc(w.p.name)} · ${w.f ? `צורף על ידי ${esc(w.f.by || '')}` : w.s.side === 'gate' ? 'שער' : `שלב ${stepNo(w.s)} מתוך ${REAL.length}`}</span></span><span class="urg l${w.level}">${w.level === 2 ? '<span class="dot"></span>דחוף · ' : ''}${w.text}</span><span class="btn primary">לטיפול</span></button></li>`;
-  const waitBox = viewer ? '' : `<section class="minebox waitbox ${hot ? 'hot' : wait.length ? 'warm' : ''}" aria-label="מחכה לך"><div class="minehead"><span class="count">${wait.length}</span><div><b>${wait.length ? 'מחכה לך' : 'אין כרגע משימות שמחכות לך'}</b><div class="when">משימות של ${esc(S.user.body)}, מכל הפרויקטים</div></div></div>${wait.length ? `<ul class="wlist">${wait.map(row).join('')}</ul>` : ''}</section>`;
+  const custRow = (w) => `<li><button class="wrow" data-open="${w.p.id}"><span class="grow"><b>${esc(w.s.name)}</b><span class="when">${esc(w.p.name)} · שלב ${stepNo(w.s)} מתוך ${REAL.length}</span></span><span class="urg l0">ממתין ללקוח ${days(elapsed(stepsOf(w.p.id)[w.s.id], S.holidays, S.today) || 1)}</span><span class="btn">לעדכון</span></button></li>`;
+  const waitBox = viewer ? '' : `<section class="minebox waitbox ${hot ? 'hot' : wait.length ? 'warm' : ''}" aria-label="מחכה לך"><div class="minehead"><span class="count">${wait.length}</span><div><b>${wait.length ? 'מחכה לך' : 'אין כרגע משימות שמחכות לך'}</b><div class="when">משימות של ${esc(S.user.body)}, מכל הפרויקטים</div></div></div>${wait.length ? `<ul class="wlist">${wait.map(row).join('')}</ul>` : ''}</section>${custList.length ? `<section class="minebox custbox" aria-label="ממתין ללקוח"><div class="minehead"><span class="count">${custList.length}</span><div><b>ממתין ללקוח</b><div class="when">הכדור לא אצלכם. כשהלקוח מחזיר תשובה, מעדכנים כאן</div></div></div><ul class="wlist">${custList.map(custRow).join('')}</ul></section>` : ''}`;
   const tile = (p) => {
     const steps = stepsOf(p.id), ph = phaseInfo(steps), cur = ph.find((x) => x.state === 'cur'), mine = wait.filter((w) => w.p.id === p.id);
     if (!cur) return `<button class="ptile closed" data-open="${p.id}"><div class="pthead"><b>${esc(p.name)}</b></div>${seg5(ph, 'כל השלבים הושלמו')}<div class="ptfoot"><span class="when">האינטגרציה נסגרה</span><span class="go">צפייה${GO}</span></div></button>`;
@@ -297,8 +313,8 @@ function statusBar(p) {
   const sum = summary(p, st(), S.holidays, S.today), ph = phaseInfo();
   const doing = STEPS.filter((s) => st()[s.id]?.status === 'doing');
   const readyGate = STEPS.find((s) => s.side === 'gate' && gateState(s, st()) === 'ready');
-  let balls = [...new Set([...doing.map((s) => ballOf(s)), ...(readyGate ? [readyGate.body || 'מנהל האינטגרציה'] : [])])];
-  if (!balls.length) balls = [...new Set(STEPS.filter((x) => canStart(x, st())).map((x) => x.body))];
+  let balls = [...new Set([...doing.map((s) => ballName(ballOf(s))), ...(readyGate ? [readyGate.body || 'מנהל האינטגרציה'] : [])])];
+  if (!balls.length) balls = [...new Set(STEPS.filter((x) => canStart(x, st())).map((x) => ballOf(x)))];
   const planClose = schedule(p, {}, S.holidays, 'opt', p.start).g3.end, closeNow = sum.closed ? st().g3.approved_at : sum.closeEarly;
   const delay = closeNow > planClose ? workdays(planClose, closeNow, S.holidays) - 1 : 0;
   const close = sum.closed ? fmt(closeNow) : sum.closeEarly === sum.closeLate ? fmt(sum.closeEarly) : `${d2(sum.closeEarly)} עד ${d2(sum.closeLate)}`;
@@ -386,9 +402,9 @@ function waitingElsewhere() {
   for (const s of STEPS) {
     const cur = st()[s.id] || {};
     if (s.side === 'gate') { if (gateState(s, st()) === 'ready' && s.body) out.push({ key: 'g' + s.id, body: s.body, what: `"${s.name}" מוכן לאישור` }); continue; }
-    if (s.side === 'cust') continue;
-    if (cur.status === 'doing') out.push({ key: 'd' + s.id + (cur.ball || s.body), body: cur.ball || s.body, what: `הכדור בשלב "${s.name}" אצלכם` });
-    else if (canStart(s, st())) out.push({ key: 's' + s.id, body: s.body, what: `אפשר להתחיל את השלב "${s.name}"` });
+    if (custWait(s)) continue;
+    if (cur.status === 'doing') out.push({ key: 'd' + s.id + ballOf(s), body: ballOf(s), what: nextHop(s, cur) || (s.route || []).length < 2 ? `הכדור בשלב "${s.name}" אצלכם` : `השלב "${s.name}" חזר אליכם ונשאר לסגור אותו` });
+    else if (canStart(s, st())) out.push({ key: 's' + s.id, body: ballOf(s), what: `אפשר להתחיל את השלב "${s.name}"` });
   }
   for (const f of all) if (f.return_body && !all.some((x) => x.reply_to === f.id)) out.push({ key: 'f' + f.id, body: f.return_body, what: `הקובץ "${f.name}" ממתין למילוי` });
   return out.filter((x) => x.body !== S.user.body);
@@ -478,19 +494,18 @@ function taskCard(s) {
   const cur = st()[s.id] || {}, gate = s.side === 'gate', status = cur.status || 'todo', u = urgency(s);
   const stuck = !gate && isStuck(s, cur, S.holidays, S.today), el = elapsed(cur, S.holidays, S.today), edit = canEdit(S.user, s, cur);
   const lvl = stuck ? 2 : u.level;
-  const banner = gate ? u.text : stuck ? `חורג מהמקסימום: פתוח ${days(el)}. מה המצב?` : status === 'doing' ? (u.text || `בתהליך, ${days(el)}`) : u.text.replace('מחכה להתחלה כבר', 'מחכה לך כבר');
+  const back = !gate && status === 'doing' && (s.route || []).length > 2 && !nextHop(s, cur) && !custWait(s);
+  const banner = back && !stuck ? `חזר אליך מ${esc(s.body)}. נשאר לסגור` : gate ? u.text : custWait(s) ? `ממתין ללקוח ${days(el || 1)}` : stuck ? `חורג מהמקסימום: פתוח ${days(el)}. מה המצב?` : status === 'doing' ? (u.text || `בתהליך, ${days(el)}`) : u.text.replace('מחכה להתחלה כבר', 'מחכה לך כבר');
   const all = S.data.files || [], nFiles = all.filter((f) => f.step_id === s.id).length;
   const fill = all.filter((f) => f.step_id === s.id && f.return_body && !all.some((x) => x.reply_to === f.id) && canReturn(f));
-  const actions = !edit ? `<div class="meta">רק ${esc(s.side === 'cust' ? 'מנהל האינטגרציה' : s.body || 'מנהל האינטגרציה')} מעדכן כאן.</div>`
+  const actions = !edit ? `<div class="meta">רק ${esc(gate ? s.body || 'מנהל האינטגרציה' : custWait(s) ? 'מנהל האינטגרציה' : ballName(ballOf(s)))} מעדכן כאן.</div>`
     : gate ? `<button class="btn primary big" data-act="approve">אישור השער</button>${dateBtn('אושר בתאריך אחר', 'approve')}`
-    : stuck ? `<button class="btn primary big" data-act="finish">סיימנו את השלב</button><button class="btn" data-act="still">עדיין בתהליך</button>${dateBtn('הסתיים בתאריך אחר', 'finish')}`
-    : status === 'doing' ? `<button class="btn primary big" data-act="finish">סיימנו את השלב</button>${dateBtn('הסתיים בתאריך אחר', 'finish')}`
-    : `<button class="btn primary big" data-act="start">התחלנו לעבוד על זה</button>${dateBtn('התחיל בתאריך אחר', 'start')}`;
-  const pills = gate ? `<span class="pill">מאשר: ${esc(s.body || 'מנהל האינטגרציה')}</span>` : `<span class="pill">תכנון: ${plan(E(s))}</span>${status === 'doing' ? `<span class="pill">התחיל ב־${fmt(cur.start)}</span>` : ''}${ballOf(s) !== s.body ? `<span class="pill">הכדור אצל ${esc(ballOf(s))}</span>` : ''}${cur.exp ? `<span class="pill">צפוי להתארך ל־${days(cur.exp)}</span>` : ''}`;
+    : routeActions(s, cur, 'big');
+  const pills = gate ? `<span class="pill">מאשר: ${esc(s.body || 'מנהל האינטגרציה')}</span>` : `<span class="pill">תכנון: ${plan(E(s))}</span>${status === 'doing' ? `<span class="pill">התחיל ב־${fmt(cur.start)}</span>` : ''}${status === 'doing' && (s.route || []).length > 1 ? `<span class="pill">${custWait(s) ? 'ממתין ללקוח' : 'הכדור אצל ' + esc(ballOf(s))}</span>` : ''}${cur.exp ? `<span class="pill">צפוי להתארך ל־${days(cur.exp)}</span>` : ''}`;
   return `<section class="task l${lvl}" data-step="${s.id}">
     <div class="taskbar">${I2.clock}<span>${banner}</span></div>
     <div class="taskbody">
-      <div><div class="kicker">${gate ? 'שער' : `שלב ${stepNo(s)} מתוך ${REAL.length}`} · ${PHASES[s.phase]}${s.side === 'cust' ? ' · צד הלקוח, מעדכן מנהל האינטגרציה' : ''}</div><h3>${esc(s.name)}</h3></div>
+      <div><div class="kicker">${gate ? 'שער' : `שלב ${stepNo(s)} מתוך ${REAL.length}`} · ${PHASES[s.phase]}${s.side === 'cust' ? ' · זמן המתנה ללקוח, מעדכן מנהל האינטגרציה' : ''}</div><h3>${esc(s.name)}</h3></div>
       <div class="pills">${pills}</div>
       ${gate ? '' : custLine(s, cur, el)}${edit && !gate ? remindRow(s, cur, el) : ''}${gate ? '' : mailBtn(s)}
       <div class="row">${actions}</div>
@@ -504,12 +519,12 @@ function stepPill(s, steps = st()) {
   const cur = steps[s.id] || {};
   if (s.side === 'gate') { const g = gateState(s, steps); return g === 'passed' ? ['אושר', 'ok'] : g === 'ready' ? ['ממתין לאישור', 'buf'] : ['שער', 'todo']; }
   if (cur.status === 'done') return ['הושלם', 'ok'];
-  if (cur.status === 'doing') { const el = elapsed(cur, S.holidays, S.today), z = zone(eff(s, cur), el), d = el ? `, יום ${el}` : ''; return z === 'over' ? [`חורג${d}`, 'over'] : z === 'buf' ? [`במרווח${d}`, 'buf'] : s.side === 'cust' ? [`אצל הלקוח${d}`, 'cust'] : [`בתהליך${d}`, 'cust']; }
+  if (cur.status === 'doing') { const el = elapsed(cur, S.holidays, S.today), z = zone(eff(s, cur), el), d = el ? `, יום ${el}` : ''; return z === 'over' ? [`חורג${d}`, 'over'] : z === 'buf' ? [`במרווח${d}`, 'buf'] : custWait(s, steps) ? [`ממתין ללקוח${d}`, 'cust'] : [`בתהליך${d}`, 'cust']; }
   if (STEPS.includes(s) && canStart(s, steps)) return isMine(s) && S.user.role !== 'viewer' ? ['מחכה לך', 'over'] : ['אפשר להתחיל', 'buf'];
   return ['לא התחיל', 'todo'];
 }
 function otherRow(s) {
-  const [t, c] = stepPill(s), who = s.side === 'gate' ? s.body || 'מנהל האינטגרציה' : ballOf(s);
+  const [t, c] = stepPill(s), who = ballName(ballOf(s));
   return `<li><button class="orow" data-open-step="${s.id}"><span class="avatar">${esc(who[0])}</span><span class="grow"><b>${esc(s.name)}</b><span class="when">${esc(who)}</span></span><span class="badge ${c}">${t}</span></button></li>`;
 }
 function viewNow() {
@@ -518,7 +533,7 @@ function viewNow() {
   const doing = STEPS.filter((s) => st()[s.id]?.status === 'doing' && !stuck.includes(s));
   const next = STEPS.filter((s) => canStart(s, st()));
   const open = [...stuck, ...gates, ...doing, ...next], closed = !!st().g3?.approved_at, viewer = S.user.role === 'viewer';
-  const mine = viewer ? [] : open.filter((s) => isMine(s)), rest = open.filter((s) => !mine.includes(s));
+  const mine = viewer ? [] : open.filter((s) => isMine(s)), custw = viewer || !tracksCust() ? [] : open.filter((s) => custWait(s)), rest = open.filter((s) => !mine.includes(s) && !custw.includes(s));
   const urgent = mine.filter((s) => stuck.includes(s) || urgency(s).level === 2).length, pend = viewer ? '' : pendingFiles(), n = mineCount();
   let empty = '';
   if (!viewer && !mine.length && !pend) {
@@ -526,9 +541,9 @@ function viewNow() {
     const when = nxt ? summary(S.data.project, st(), S.holidays, S.today).opt[nxt.id][nxt.side === 'gate' ? 'end' : 'start'] : null;
     empty = `<div class="emptystate"><span class="okic">${CHECK}</span><b>אין כרגע משימות שמחכות ל${esc(S.user.body)}</b><span>${nxt ? `השלב הבא שלכם: "${esc(nxt.name)}", צפוי בסביבות ${fmt(when)}.` : `כל השלבים של ${esc(S.user.body)} בפרויקט הזה הושלמו.`}</span></div>`;
   }
-  const hint = !viewer && !closed && localStorage.getItem('it.hint.ball') !== '1' ? `<div class="hint"><div><b>מה זה "הכדור"?</b><div class="when">מי שצריך לעשות את הצעד הבא. אם אתם מחכים למישהו אחר, מעבירים אליו את הכדור מתוך פרטי השלב, וזה נרשם ביומן.</div></div><button class="btn small" data-hint="ball">הבנתי</button></div>` : '';
+  const hint = !viewer && !closed && localStorage.getItem('it.hint.ball') !== '1' ? `<div class="hint"><div><b>מה זה "הכדור"?</b><div class="when">מי שצריך לעשות את הצעד הבא. לכל שלב יש מסלול קבוע: כשמסמנים שסיימתם את החלק שלכם, הכדור עובר לבד לגוף הבא, וזה נרשם ביומן.</div></div><button class="btn small" data-hint="ball">הבנתי</button></div>` : '';
   return `${closed ? '<div class="emptystate"><span class="okic">' + CHECK + '</span><b>האינטגרציה נסגרה</b><span>כל השלבים הושלמו ושער 3 אושר.</span></div>' : `${riskBlock()}${hint}
-    ${viewer ? '' : `<section class="minebox ${urgent ? 'hot' : n ? 'warm' : ''}" aria-label="המשימות שלך"><div class="minehead"><span class="count">${n}</span><div><b>${n ? (n === 1 ? 'משימה אחת מחכה אצלך' : 'משימות מחכות אצלך') : 'אין משימות שמחכות אצלך'}</b><div class="when">${esc(S.user.body)}${urgent ? ` · דחופות: ${urgent}` : ''}</div></div></div>${pend}${mine.map(taskCard).join('')}${empty}</section>`}
+    ${viewer ? '' : `<section class="minebox ${urgent ? 'hot' : n ? 'warm' : ''}" aria-label="המשימות שלך"><div class="minehead"><span class="count">${n}</span><div><b>${n ? (n === 1 ? 'משימה אחת מחכה אצלך' : 'משימות מחכות אצלך') : 'אין משימות שמחכות אצלך'}</b><div class="when">${esc(S.user.body)}${urgent ? ` · דחופות: ${urgent}` : ''}</div></div></div>${pend}${mine.map(taskCard).join('')}${empty}</section>${custw.length ? `<h2 class="others">ממתין ללקוח, במעקב שלך</h2>${custw.map(taskCard).join('')}` : ''}`}
     ${rest.length ? `<h2 class="others">${viewer ? 'פתוח עכשיו בפרויקט' : 'אצל גופים אחרים'}</h2><ul class="olist">${rest.map(otherRow).join('')}</ul>` : viewer ? '<div class="emptystate"><b>אין כרגע פעולות פתוחות</b></div>' : ''}`}
     ${viewer ? '' : `<div class="note row"><input type="text" id="qnote" placeholder="הערה כללית ליומן הפרויקט" aria-label="הערה כללית ליומן הפרויקט"><button class="btn" id="qsave">שמירה</button></div>`}`;
 }
@@ -550,9 +565,8 @@ function drawer() {
   if (edit) {
     if (gate) actions = cur.approved_at ? `<button class="btn" data-act="unapprove">ביטול אישור השער</button>` : gateState(s, st()) === 'ready' ? `<button class="btn primary" data-act="approve">אישור השער</button>${dateBtn('אושר בתאריך אחר', 'approve')}` : '';
     else if (par) actions = status === 'todo' ? '<button class="btn primary" data-act="start">התחלנו</button>' : status === 'doing' ? '<button class="btn primary" data-act="finish">סיימנו</button><button class="btn" data-act="reset">החזרה ל"לא התחיל"</button>' : '<button class="btn" data-act="reset">פתיחה מחדש</button>';
-    else actions = (status === 'doing' ? `<button class="btn primary" data-act="finish">סיימנו את השלב</button>${dateBtn('הסתיים בתאריך אחר', 'finish')}${isStuck(s, cur, S.holidays, S.today) ? '<button class="btn" data-act="still">עדיין בתהליך</button>' : ''}`
-      : status === 'todo' && canStart(s, st()) ? `<button class="btn primary" data-act="start">התחלנו לעבוד על זה</button>${dateBtn('התחיל בתאריך אחר', 'start')}` : '')
-      + (status !== 'done' ? `<div class="dfield"><label>העברת הכדור אל <select data-ball>${[...BODIES, CUSTOMER].map((b) => `<option ${b === ballOf(s) ? 'selected' : ''}>${b}</option>`).join('')}</select></label><button class="btn small" data-act="ball">העברה</button></div>` : '')
+    else actions = (status === 'doing' || (status === 'todo' && canStart(s, st())) ? routeActions(s, cur) : '')
+      + (status !== 'done' && S.user.role === 'manager' ? `<div class="dfield"><label>העברה ידנית של הכדור, מחוץ למסלול <select data-ball>${[...BODIES, CUSTOMER].map((b) => `<option ${b === ballOf(s) ? 'selected' : ''}>${b}</option>`).join('')}</select></label><button class="btn small" data-act="ball">העברה</button></div>` : '')
       + (status === 'doing' ? `<div class="dfield"><label>השלב יתארך, סך הכול ימי עבודה <input type="number" min="1" max="120" value="${cur.exp || ''}" data-exp></label><button class="btn small" data-act="exp">עדכון</button></div>` : '')
       + (status !== 'todo' ? '<button class="btn small" data-act="reset">החזרה ל"לא התחיל"</button>' : '');
   }
@@ -584,7 +598,7 @@ function planForm() {
 // תצוגת "לפי שלבים": חמשת שלבי־העל כעמודות, ובכל אחת התחנות לפי הסדר. שלבים עם אותן תלויות מקובצים כ"במקביל".
 function viewPhases() {
   const R = summary(S.data.project, st(), S.holidays, S.today).opt, ph = phaseInfo();
-  const who = (s) => (s.side === 'cust' ? 'הלקוח' : s.body || 'מנהל האינטגרציה');
+  const who = (s) => (s.side === 'cust' ? `${s.body}, המתנה ללקוח` : s.body || 'מנהל האינטגרציה');
   const dot = (s) => { const c = st()[s.id] || {}; if (s.side === 'gate') return 'g' + (c.approved_at ? ' d' : gateState(s, st()) === 'ready' ? ' w' : ''); return (c.status === 'done' ? 'd' : c.status === 'doing' ? 'c' : canStart(s, st()) ? 'w' : '') + (s.side === 'cust' ? ' k' : ''); };
   const sub = (s) => { const c = st()[s.id] || {}; return s.side === 'gate' ? (c.approved_at ? `אושר ב־${d2(c.approved_at)}` : gateState(s, st()) === 'ready' ? 'ממתין לאישור' : 'נקודת אישור') : c.status === 'done' ? `הושלם ב־${d2(c.end)}` : (c.status || 'todo') === 'todo' && !canStart(s, st()) ? plan(E(s)) : stepPill(s)[0]; };
   const cols = ph.map((x) => {
@@ -600,7 +614,7 @@ function viewPhases() {
     return `<section class="phcol ${x.state}" aria-label="${x.name}"><div class="phhd"><span class="phnum">${x.state === 'done' ? CHECK : x.i + 1}</span><div><b>${x.name}</b><span class="when">${x.state === 'todo' ? 'צפי: ' : ''}${from === to ? d2(from) : `${d2(from)} עד ${d2(to)}`}${x.state === 'done' ? ' · הושלם' : x.state === 'cur' ? ' · כאן נמצאים' : ''}</span></div></div><ul class="stns">${stations}</ul></section>`;
   }).join('');
   const pd = (p) => { const c = st()[p.id]?.status; return c === 'done' ? 'd' : c === 'doing' ? 'c' : ''; };
-  const leg = [['d', 'הושלם'], ['c', 'פתוח עכשיו'], ['w', 'מחכה להתחלה'], ['', 'מתוכנן'], ['k', 'אצל הלקוח'], ['g', 'שער']];
+  const leg = [['d', 'הושלם'], ['c', 'פתוח עכשיו'], ['w', 'מחכה להתחלה'], ['', 'מתוכנן'], ['k', 'המתנה ללקוח'], ['g', 'שער']];
   return `<div class="phcols">${cols}</div>
     <section class="parstrip" aria-label="משימות מקבילות"><b>משימות מקבילות</b>${PAR.map((p) => `<button class="parchip" data-open-step="${p.id}"><i class="sdot sm ${pd(p)}"></i>${esc(p.name)} · ${esc(p.body)}</button>`).join('')}</section>
     <div class="row legend2">${leg.map(([c, l]) => `<span><i class="sdot sm ${c}"></i>${l}</span>`).join('')}</div>`;
@@ -608,7 +622,7 @@ function viewPhases() {
 function viewMap() {
   const mgr = S.user.role === 'manager';
   if (S.mapView === 'phase') return `<div id="mapbody" class="mapbody">${viewPhases()}</div>`;
-  const leg = [['dn', 'הושלם'], ['cu', 'פתוח עכשיו'], ['fu', 'מתוכנן'], ['k fu', 'אצל הלקוח'], ['sb', 'במרווח'], ['so', 'חורג מהמקסימום']];
+  const leg = [['dn', 'הושלם'], ['cu', 'פתוח עכשיו'], ['fu', 'מתוכנן'], ['k fu', 'המתנה ללקוח'], ['sb', 'במרווח'], ['so', 'חורג מהמקסימום']];
   return `<div id="mapbody" class="mapbody"><div class="panel"><div class="row legend2">${leg.map(([c, l]) => `<span><i class="lsw ${c}"></i>${l}</span>`).join('')}<span><i class="lsw gate"></i>שער</span><span style="flex:1"></span><button class="chipbtn" data-maptog="mapDeps" aria-pressed="${S.mapDeps}">קווי תלות</button><button class="chipbtn" data-maptog="mapBase" aria-pressed="${S.mapBase}">תכנון מקורי</button></div>
     <div class="mapwrap">${mapTime(S.data.project, st(), S.holidays, S.today, { deps: S.mapDeps, base: S.mapBase, par: S.mapPar, phases: phaseInfo() })}</div>
     ${S.planEdit ? planForm() : `<div class="mapdetail" id="mapdetail">לחיצה על שלב במפה מציגה את הפרטים שלו.${mgr ? ' בשלב שעוד לא הושלם אפשר גם לשנות את הזמנים ואת המרווח.' : ''}</div>`}</div></div>`;
@@ -736,7 +750,7 @@ const statusOrder = { 'בסיכון': 0, 'לשים לב': 1, 'במסלול': 2, 
 // תצוגת הנהלה: שורה לכל פרויקט, ממוינת לפי חומרה. לחיצה על שורה נכנסת לפרויקט.
 function mgmtRow(r) {
   const s = r.sum, open = [...r.doing, ...r.gatesReady];
-  const balls = [...new Set(open.map((d) => (d.side === 'gate' ? d.body || 'מנהל האינטגרציה' : r.steps[d.id]?.ball || d.body)))].map((b) => (b === CUSTOMER ? 'הלקוח' : b));
+  const balls = [...new Set(open.map((d) => (d.side === 'gate' ? d.body || 'מנהל האינטגרציה' : holder(d, r.steps[d.id]) || d.body)))].map(ballName);
   const maxEl = Math.max(0, ...r.doing.map((d) => elapsed(r.steps[d.id], S.holidays, S.today) || 0));
   const close = s.closed ? d2(r.steps.g3.approved_at) : s.closeEarly === s.closeLate ? d2(s.closeEarly) : `${d2(s.closeEarly)} עד ${d2(s.closeLate)}`;
   return `<button class="mrow" role="row" data-open="${r.p.id}">
@@ -848,6 +862,7 @@ app.addEventListener('click', (e) => {
   if (box && a) {
     const sid = box.dataset.step;
     if (a === 'note') { const v = box.querySelector('[data-note]').value.trim(); return v ? act(() => call('POST', `/projects/${S.pid}/log`, { ref: sid, t: v }), 'נרשם ביומן') : null; }
+    if (a === 'pass') return stepPost(sid, { action: 'pass' }, 'הכדור עבר לתחנה הבאה');
     if (a === 'ball') return stepPost(sid, { action: 'ball', to: box.querySelector('[data-ball]').value }, 'הכדור הועבר');
     if (a === 'exp') return stepPost(sid, { action: 'exp', days: box.querySelector('[data-exp]').value });
     if (a === 'remind' || a === 'reminded') {

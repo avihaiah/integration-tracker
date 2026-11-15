@@ -36,17 +36,16 @@ test('אזורי צבע', () => {
   const b1 = def('b1');
   assert.equal(zone(b1, 2), 'ok'); assert.equal(zone(b1, 4), 'buf'); assert.equal(zone(b1, 5), 'over');
   assert.equal(zone(def('e1'), 30), 'buf');            // בלי מקסימום
-  assert.equal(zone(def('e2'), 1), 'ok');              // מינימום 0 נחשב 1
-  assert.equal(zone(def('b7'), 1), 'ok'); assert.equal(zone(def('b7'), 2), 'over');
+  assert.equal(zone(def('c3'), 1), 'ok'); assert.equal(zone(def('c3'), 3), 'over');
 });
 
-test('הבייסליין נשאר 9 עד 20 ימי עבודה בצד שלנו', () => {
+test('הבייסליין של מיפוי 3: 13 עד 30 ימי עבודה בצד שלנו', () => {
   // פרויקט ריק שנפתח היום: צד שלנו במינימום ובמקסימום.
   const p = { start: '2026-11-15' };
   const run = (mode) => {
     const s = schedule(p, {}, [], mode, '2026-11-15');
     const total = workdays(p.start, s.g3.end);
-    return total - ['c0', 'c1', 'e1'].reduce((n, id) => n + s[id].len, 0);
+    return total - ['c0', 'e1'].reduce((n, id) => n + s[id].len, 0);
   };
   assert.equal(run('opt'), BASE_US[0]);
   assert.equal(run('pes'), BASE_US[1]);
@@ -63,12 +62,12 @@ test('שערים ותלויות', () => {
   assert.equal(canStart(def('b1'), st), false);
   st.a3 = { status: 'done' };
   assert.equal(canStart(def('b1'), st), true);
-  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']) st[id] = { status: 'done' };
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5']) st[id] = { status: 'done' };
   assert.equal(gateState(def('g1'), st), 'ready');
-  assert.equal(canStart(def('b7'), st), false);        // השער עוד לא אושר
+  assert.equal(canStart(def('c0'), st), false);        // השער עוד לא אושר
   st.g1 = { approved_at: '2026-11-12' };
   assert.equal(gateState(def('g1'), st), 'passed');
-  assert.equal(canStart(def('b7'), st), true);
+  assert.equal(canStart(def('c0'), st), true);
 });
 
 test('הרשאות', () => {
@@ -89,7 +88,7 @@ test('שלמות המיפוי', () => {
   const ids = new Set(STEPS.map((s) => s.id));
   assert.equal(STEPS.filter((s) => s.side !== 'gate').length, 20);
   assert.equal(STEPS.filter((s) => s.side === 'gate').length, 3);
-  assert.equal(PAR.length, 6);
+  assert.equal(PAR.length, 5);
   STEPS.forEach((s, i) => s.deps.forEach((d) => { assert.ok(ids.has(d)); assert.ok(STEPS.findIndex((x) => x.id === d) < i); }));
 });
 
@@ -121,7 +120,7 @@ test('סיכונים ומצב פרויקט', () => {
   assert.equal(projectStatus(summary(p, st, [], '2026-11-09'), r), 'בסיכון');
   assert.equal(projectStatus(summary(p, {}, [], '2026-11-01'), []), 'במסלול');
   // שער מוכן שלא אושר יום עבודה אחרי
-  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']) st[id] = done('2026-11-03', '2026-11-04');
+  for (const id of ['b1', 'b2', 'b3', 'b4', 'b5']) st[id] = done('2026-11-03', '2026-11-04');
   assert.ok(risks(p, st, [], '2026-11-05', []).some((x) => x.id === 'gate:g1'));
   assert.ok(!risks(p, st, [], '2026-11-04', []).some((x) => x.id === 'gate:g1'));
 });
@@ -151,4 +150,31 @@ test('תכנון מותאם לפרויקט: מינימום, מקסימום ו"ל
   assert.ok(s3.g3.end > base.g3.end);
   // בלי שינוי: זהה לבייסליין
   assert.equal(eff(def('b1'), {}), def('b1'));
+});
+
+import { holder, nextHop, CUSTOMER, IMPORT } from '../public/shared/model.js';
+test('מסלול הכדור: פותח, מעביר, חוזר וסוגר', () => {
+  const a2 = def('a2'); // צוות היבוא, שליחים, צוות היבוא
+  assert.equal(holder(a2, {}), IMPORT);                                    // לפני ההתחלה: אצל הפותח
+  assert.equal(holder(a2, { status: 'doing' }), 'שליחים');                 // התחיל: עבר לתחנה השנייה
+  assert.equal(nextHop(a2, { status: 'doing', ball: 'שליחים' }), IMPORT);  // שליחים מחזירים לצוות היבוא
+  assert.equal(nextHop(a2, { status: 'doing', ball: IMPORT }), null);      // חזר: נשאר לסגור
+  assert.equal(holder(a2, { status: 'done' }), null);
+  const d4 = def('d4'); // סחר מקוון, רשום, צוות היבוא
+  assert.equal(holder(d4, {}), 'סחר מקוון');
+  assert.equal(nextHop(d4, { status: 'doing', ball: 'רשום' }), IMPORT);
+  assert.equal(nextHop(def('b2'), { status: 'doing' }), null);             // שלב של תחנה אחת
+  // כל מסלול מתחיל בפותח, ואין בו גוף שחוזר פעמיים אחרי הפתיחה (כך מזהים את התחנה לפי הכדור).
+  for (const s of [...STEPS, ...PAR].filter((x) => x.route)) assert.equal(new Set(s.route.slice(1)).size, s.route.slice(1).length);
+});
+
+test('הלקוח אינו שחקן: הזמן שלו נספר, ומי שמעדכן הוא מנהל האינטגרציה', () => {
+  const c0 = def('c0');
+  assert.equal(holder(c0, { status: 'doing' }), CUSTOMER);
+  assert.equal(nextHop(c0, { status: 'doing', ball: CUSTOMER }), null);
+  assert.equal(canEdit({ role: 'member', body: IMPORT }, c0, { status: 'doing', ball: CUSTOMER }), false);
+  assert.equal(canEdit({ role: 'manager', body: IMPORT }, c0, { status: 'doing', ball: CUSTOMER }), true);
+  assert.ok(!STEPS.some((s) => s.body === CUSTOMER));                      // אין מסלול "לקוח" במפה
+  const s = summary({ start: '2026-11-15' }, {}, [], '2026-11-15');
+  assert.ok(s.cust > 0);                                                   // זמן הלקוח נספר בנפרד מהצד שלנו
 });

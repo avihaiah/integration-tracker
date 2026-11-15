@@ -201,6 +201,12 @@ async function stepAction(env, user, pid, sid, body) {
       return fail(400, 'פעולה לא מוכרת');
   }
   stmts.push(histStmt(env.DB, pid, sid, cur, user, at, crypto.randomUUID(), `${d.name}: ${label}`));
+  // תאריך בדיעבד שמוקדם מפתיחת הפרויקט: מנהל האינטגרציה מקדים בכך את הפתיחה, כמו בהזנה בדיעבד.
+  if (['start', 'finish', 'approve'].includes(body.action) && date < project.start) {
+    if (user.role !== 'manager') return fail(400, `התאריך מוקדם מפתיחת הפרויקט (${il(project.start)})`);
+    stmts.push(env.DB.prepare('UPDATE projects SET start = ? WHERE id = ?').bind(date, pid));
+    stmts.push(logStmt(env.DB, pid, 'projlog', `תאריך הפתיחה הוקדם ל־${il(date)} בעקבות עדכון בדיעבד`, 'project', user));
+  }
   await env.DB.batch(stmts);
   return json({ ok: true });
 }

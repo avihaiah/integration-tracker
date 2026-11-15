@@ -805,6 +805,9 @@ const stepPost = (sid, body, msg) => act(() => call('POST', `/projects/${S.pid}/
 
 app.addEventListener('click', (e) => {
   const t = e.target;
+  // "בתאריך אחר": פותחים את לוח השנה בלחיצה על כל הכפתור, לא רק על האייקון הקטן שבתוכו.
+  const db = t.closest('.datebtn');
+  if (db) { const inp = db.querySelector('input[type=date]'); try { inp.showPicker(); e.preventDefault(); } catch { inp.focus(); } return; }
   if (t.closest('[data-drawerclose]')) { S.drawer = ''; return render(); }
   if (t.dataset.dtabset) { S.dtab = t.dataset.dtabset; return render(); }
   if (t.dataset.filter) { S.stepFilter = t.dataset.filter; return render(); }

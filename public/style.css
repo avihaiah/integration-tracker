@@ -405,3 +405,27 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 .lastlog { font-size: .9rem; border-inline-start: 0; background: #faf9f9; border-radius: 10px; padding: .45rem .7rem; }
 .jcard { background: var(--card); border-radius: 18px; box-shadow: var(--shadow-up); padding: 1rem 1.15rem; margin: 1.1rem 0; display: grid; gap: .65rem; } .jhead { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; } .jhead b { font-size: 1.05rem; } .jcard .linkbtn { justify-self: start; } .timeline.mini li { padding-bottom: .45rem; }
 .plantable input[type=number] { width: 5.5rem; } .plantable tr.chg td:first-child { font-weight: 700; }
+
+/* ---- דשבורד הנהלה: צנרת הלקוחות, משפך, כסף שמחכה ומטריצת אבני הדרך ---- */
+.msum.kpis { align-items: stretch; } .msum.kpis > div { flex: 1 1 11rem; justify-content: center; } .msum.kpis > .btn { align-self: center; } .msum.kpis b { font-size: 1.35rem; }
+.hintline { color: var(--mute); margin: -.25rem 0 1rem; }
+.dash2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+.dcard { background: var(--card); border-radius: 18px; box-shadow: var(--shadow-up); padding: 1.1rem 1.2rem; min-width: 0; } .dcard h2 { margin: 0; font-size: 1.1rem; } .dcard > .when { margin: .1rem 0 .8rem; display: block; }
+.fnlrow { display: grid; grid-template-columns: 7.5rem 1fr; gap: .1rem .8rem; align-items: center; padding: .35rem 0; } .fnlrow > .when { grid-column: 2; font-size: .85rem; }
+.fnlbar { display: flex; align-items: center; gap: .5rem; } .fnlbar i { height: 22px; border-radius: 6px; background: var(--brand); transition: width .3s; } .fnlbar i.ok { background: var(--ok); } .fnlbar b { font-variant-numeric: tabular-nums; }
+.wmoney { list-style: none; margin: 0; padding: 0; } .wmoney li { display: flex; gap: .6rem; align-items: center; padding: .5rem 0; border-top: 1px solid var(--line); } .wmoney li:first-child { border-top: 0; }
+.wmoney .grow { display: flex; flex-direction: column; min-width: 0; } .wmoney .amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ctable { min-width: 1040px; }
+.crow { display: grid; grid-template-columns: 1.3fr 1.1fr .9fr repeat(4, 1fr) 1.4fr 7.2rem; gap: .7rem; align-items: center; padding: .75rem 1.2rem; border-top: 1px solid var(--line); }
+.crow > span { display: flex; flex-direction: column; gap: .2rem; min-width: 0; align-items: flex-start; } .crow.dropped { opacity: .6; }
+.crow.chd { font-size: .78rem; font-weight: 700; color: var(--mute); border-top: 0; padding-block: .7rem .5rem; }
+.cname { border: 0; background: none; padding: 0; font: inherit; font-size: 1.05rem; font-weight: 700; color: inherit; text-align: start; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; } .cname:hover { text-decoration-color: var(--brand); }
+.crow > .mscell { align-self: stretch; justify-content: center; border-radius: 10px; padding: .4rem .6rem; font-size: .85rem; line-height: 1.3; }
+.mscell.done { background: var(--ok-bg); color: var(--ok); font-weight: 700; } .mscell.todo { background: var(--bg); color: var(--mute); }
+.mscell.doing { background: var(--cust-bg); color: #1c56b8; } .mscell.doing.late { background: var(--over-bg); color: var(--over); } .mscell b { font-weight: 700; }
+.dlg.wide { width: min(640px, 100%); max-height: 92vh; overflow-y: auto; } .dlg fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: .6rem; min-width: 0; }
+.dlg select, .dlg textarea { width: 100%; } .dlg .g2, .dlg .g3 { display: grid; gap: .6rem; grid-template-columns: 1fr 1fr; } .dlg .g3 { grid-template-columns: repeat(3, 1fr); } .dlg .g2 > *, .dlg .g3 > * { align-content: end; }
+.dlg label.chk { display: flex; gap: .5rem; align-items: center; } .dlg label.chk input { width: auto; }
+.dlg .convert { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; background: var(--bg); border-radius: 12px; padding: .7rem; } .dlg .convert label { flex: 1; }
+@media (max-width: 900px) { .dash2 { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .dlg .g2, .dlg .g3 { grid-template-columns: 1fr; } .fnlrow { grid-template-columns: 6rem 1fr; } }

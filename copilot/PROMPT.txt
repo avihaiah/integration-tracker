@@ -1,16 +1,23 @@
 I am attaching a ZIP with a working web application called "מעקב אינטגרציה" (integration tracking, Hebrew, right-to-left). It runs today on Cloudflare and is used by real people. I want it running on Copilot Managed Runtime in our organisation, with the data in SharePoint lists.
 
-This is a port, not a rebuild. The interface, the design, the motion and the business logic must stay exactly as they are. Only the server and the database are replaced.
+Most of the work is already done. The app has a "copilot" mode that runs entirely in the browser: all business logic, permissions and Hebrew messages are in one module that is covered by tests, and the app already runs in that mode against a local preview store (run `npm run preview:copilot`). You do not port any logic and you do not change the interface.
 
-Start by reading copilot/README-FOR-COPILOT.md in the ZIP from beginning to end. It is the full brief: what the system is, which files to keep untouched, the one part to rewrite, the SharePoint lists and their permissions, the six intended changes, the order of work and the definition of done. Then read src/index.js (the server you are porting) and the three files under public/shared/ (the logic you must not change).
+Your job:
+1. Create the SharePoint lists and the document library described in copilot/sharepoint-lists.md, with the permissions stated there.
+2. Implement public/adapters/sharepoint-store.js, public/adapters/sharepoint-files.js and public/adapters/identity.js against the documented interfaces, using the generated connector services (SharePoint, and Office 365 Users for the signed-in user's email and name).
+3. Make test/store-contract.js pass against your store and files adapter, on empty test lists.
+4. Load the JSON export from copilot/data/ into the lists.
+5. Switch the store from preview to SharePoint in public/config.js, build, and publish.
 
-Work in the order given in section 10 of the brief. Begin with stage 1, the proof slice, and stop to show me the result before going on. If one of the four checks in stage 1 fails, tell me and do not work around it.
+Start by reading copilot/README-FOR-COPILOT.md from beginning to end. It is the full brief: what the system is, which files not to touch, the interfaces, the data load rules, the order of work, the definition of done, and what we could not verify before you start.
+
+Work in the order given in section 9 of the brief. Begin with stage 1, the proof slice, and stop to show me the result before going on. If one of the four checks in stage 1 fails, tell me and do not work around it.
 
 Rules that matter most:
-- Do not rewrite the interface in another framework and do not restyle anything. Carry public/app.js, public/map.js, public/style.css and public/fonts/ over as they are.
-- Keep every Hebrew label and every Hebrew error message word for word.
+- Do not change public/shared/, public/core/, public/app.js, public/map.js, public/style.css or any test.
+- Keep every Hebrew label and every Hebrew message exactly as it is.
 - The list with customer volume and revenue must be protected by SharePoint permissions, not only hidden in the interface.
-- Keep data calls to a minimum, every call costs credits. No automatic refresh every 30 seconds.
+- Every connector call costs credits. Do not add polling or extra reads; the app already reads each list once per refresh.
 - When something in the brief is unclear or seems to contradict the code, ask me before deciding.
 
 When you finish each stage, tell me in plain words what works, what does not, and what you assumed.

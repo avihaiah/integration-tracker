@@ -227,14 +227,14 @@ test('לקוחות: יצירה, עדכון, הפיכה לאינטגרציה, י�
   assert.equal(b.projects.find((x) => x.id === p2).name, 'לקוח חדש');
   assert.equal(ok(await mgr.get('/projects/' + p2)).log[0].t, 'הליד הפך לאינטגרציה. הפרויקט נפתח על ידי מנהלת');
   // ייבוא: חדש, עדכון לפי שם, חיבור לפרויקט קיים באותו שם, ושם כפול נדחה.
-  const p3 = ok(await mgr.post('/projects', { name: 'Ferry Test', start: '2026-11-01' })).id;
+  const p3 = ok(await mgr.post('/projects', { name: 'Linked Test', start: '2026-11-01' })).id;
   err(await mgr.post('/leads/import', { customers: [{ name: 'א' }, { name: ' א ' }] }), 400, 'הלקוח " א " מופיע פעמיים בקובץ');
   err(await sales.post('/leads/import', { customers: [{ name: 'א' }] }), 403, 'רק מנהל האינטגרציה מייבא לקוחות');
-  assert.deepEqual(ok(await mgr.post('/leads/import', { customers: [{ name: 'יבוא חדש', volm_max: 50 }, { name: 'לקוח חדש', revenue: 77 }, { name: 'ferry test', mix: 'PUDO' }] })), { created: 1, updated: 1, linked: 1 });
+  assert.deepEqual(ok(await mgr.post('/leads/import', { customers: [{ name: 'יבוא חדש', volm_max: 50 }, { name: 'לקוח חדש', revenue: 77 }, { name: 'linked test', mix: 'PUDO' }] })), { created: 1, updated: 1, linked: 1 });
   b = ok(await mgr.get('/bootstrap'));
   assert.equal(b.leads.find((x) => x.id === lid).revenue, 77);
   const linked = b.leads.find((x) => x.project_id === p3);
-  assert.equal(linked.name, 'Ferry Test');
+  assert.equal(linked.name, 'Linked Test');
   // מחיקת פרויקט: הלקוח נשאר וחוזר להיות ליד.
   ok(await mgr.del('/projects/' + p3));
   b = ok(await mgr.get('/bootstrap'));

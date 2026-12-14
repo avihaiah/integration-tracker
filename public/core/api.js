@@ -56,7 +56,8 @@ export function createApi({ store, files, clock = systemClock, config = {} }) {
       const mgr = !!MANAGER && email === MANAGER;
       if (mgr && !user) {
         user = { email, name: name || null, body: IMPORT, role: 'manager', created_at: clock.now(), pending: 0 };
-        await store.insert('users', user);
+        // שתי טעינות במקביל בכניסה הראשונה (שתי לשוניות, או ב-SharePoint שאין בו נעילה): מי שהפסיד במרוץ ממשיך עם השורה שכבר נוצרה.
+        try { await store.insert('users', user); } catch (e) { if (e.code !== 'exists') throw e; }
         user = await store.get('users', email);
       } else if (mgr && (user.body !== IMPORT || user.role !== 'manager' || user.pending)) {
         await store.update('users', email, { body: IMPORT, role: 'manager', pending: 0 });

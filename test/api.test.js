@@ -444,3 +444,16 @@ test('קופיילוט: הודעות שמזכירות את מנהל המערכת
   err(await as('c@post.test').post('/users/approve', { email: 'c@post.test' }), 403, 'רק מנהל האינטגרציה מאשר משתמשים');
   err(await as('c@post.test').put('/plan', { items: {} }), 403, 'רק מנהל האינטגרציה משנה את התכנון המקורי');
 });
+
+test('קופיילוט: שתי כניסות ראשונות במקביל של מנהל האינטגרציה לא נכשלות על "המפתח כבר קיים"', async () => {
+  const store = memoryStore(); await store.init();
+  // חנות שבה שתי הקריאות רואות שאין משתמש, ורק אז שתיהן מנסות להכניס אותו: כמו שתי לשוניות מול SharePoint.
+  let waiting = [];
+  const slow = { ...store, get: async (t, k) => { const r = await store.get(t, k); if (t === 'users' && !r) await new Promise((res) => waiting.push(res)); return r; } };
+  const api = createApi({ store: slow, files: memoryFiles(store), clock: { now: () => '2026-12-14T10:00:00.000Z', today: () => '2026-12-14' }, config: { mode: 'copilot', managerEmail: 'boss@post.test' } });
+  const a = api.handle({ email: 'boss@post.test', method: 'GET', path: '/bootstrap' }), b = api.handle({ email: 'boss@post.test', method: 'GET', path: '/bootstrap' });
+  await new Promise((r) => setTimeout(r, 20)); waiting.forEach((r) => r()); waiting = { push: (r) => r() };
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.equal(ra.status, 200); assert.equal(rb.status, 200);
+  assert.equal((await store.list('users')).length, 1);
+});

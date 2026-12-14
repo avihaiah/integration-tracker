@@ -1,7 +1,7 @@
 import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, IMPORT, def, canEdit, holder, nextHop, applyPlan, defaultPlan } from '/shared/model.js';
 import { baseUs, eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, autofill, workdays } from '/shared/calc.js';
 import { mapTime } from '/map.js';
-import { MILESTONES, MS_STATUS, COURTS, MIXES, canSeePipeline, canEditLead, customers, totals } from '/shared/pipeline.js';
+import { MILESTONES, MS_STATUS, COURTS, MIXES, MANAGER_ONLY_MS, msClosed, canSeePipeline, canEditLead, customers, totals } from '/shared/pipeline.js';
 
 const S = { drawer: '', dtab: 'log', stepFilter: 'all', openPh: null, sysadmin: false, real: null, viewAs: JSON.parse(sessionStorage.getItem('it.viewas') || 'null'), side: localStorage.getItem('it.side') || 'full', contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], leads: [], showDropped: false, retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: sessionStorage.getItem('it.tab') || 'home', homeTab: localStorage.getItem('it.hometab') || 'tiles', mapView: localStorage.getItem('it.mapview') || 'time', mapDeps: false, mapBase: false, mapPar: false, pending: [], mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
@@ -788,87 +788,136 @@ const money = (n) => '₪' + nf(n);
 const volRange = (a, b) => (b > a ? `${nf(a)} עד ${nf(b)}` : nf(b));
 const pipelineRows = () => customers(S.leads, S.projects, stepsOf, S.holidays, S.today);
 const courtBadge = (c) => (c ? `<span class="badge ${{ post: 'over', customer: 'buf', third: 'cust' }[c]}">${COURTS[c]}</span>` : '');
+const MS_CLS = { todo: 'todo', doing: 'doing', wait_cust: 'wcust', wait_us: 'wus', wait_third: 'wthird', done: 'done', na: 'todo' };
 function msCell(r, i) {
-  const s = r.ms[i];
-  if (i !== 2 || s !== 'doing') return `<span class="mscell ${s}">${i === 3 && s === 'done' ? fmt(r.lead.live_at) : MS_STATUS[s]}</span>`;
-  const g = r.integ, cur = g.cur;
-  return `<span class="mscell doing ${r.late ? 'late' : ''}"><b>${cur ? `${PHASES[cur.phase]}: ${esc(cur.short)}` : 'בתהליך'}</b><span>הכדור אצל ${esc(g.balls.map(ballName).join(', ') || 'מנהל האינטגרציה')}</span><span>${r.late ? `${days(r.delay)} באיחור` : 'בזמן'}</span></span>`;
+  const s = r.ms[i], g = r.integ;
+  if (i === 2 && g && !g.closed) {
+    return `<span class="mscell ${r.late ? 'late' : s === 'wait_cust' ? 'wcust' : 'doing'}"><b>${g.cur ? `${PHASES[g.cur.phase]}: ${esc(g.cur.short)}` : 'בתהליך'}</b><span>הכדור אצל ${esc(g.balls.map(ballName).join(', ') || 'מנהל האינטגרציה')}</span><span>${r.late ? `${days(r.delay)} באיחור` : 'בזמן'}</span></span>`;
+  }
+  const d = r.lead?.ms[i] || {};
+  const tip = [d.owner && 'ממתין אצל: ' + d.owner, d.blocker && 'חסם: ' + d.blocker, d.action && 'פעולה נדרשת: ' + d.action].filter(Boolean).join('\n');
+  return `<span class="mscell ${MS_CLS[s]}" ${tip ? `title="${esc(tip)}"` : ''}><b>${MS_STATUS[s]}</b>${d.due && !msClosed(s) ? `<span>יעד ${fmt(d.due)}</span>` : ''}</span>`;
 }
 function custRow(r) {
-  const vol = r.volMax ? `<b>${volRange(r.volMin, r.volMax)}</b><span class="when">חבילות ליום${r.lead?.mix ? ' · ' + esc(r.lead.mix) : ''}</span>` : '<span class="when">לא הוזן</span>';
+  const l = r.lead;
+  const vol = r.volMax ? `<b>${volRange(r.volMin, r.volMax)}</b><span class="when">חבילות לחודש${l.mix ? ' · ' + esc(l.mix) : ''}</span>` : `<span class="when">${l?.vol_text ? esc(l.vol_text) : 'נפח לא הוזן'}</span>`;
   const name = r.project ? `<button class="cname" data-open="${r.project.id}" title="כניסה לפרויקט">${esc(r.name)}</button>` : `<button class="cname" data-lead="${r.key}">${esc(r.name)}</button>`;
   return `<div class="crow ${r.dropped ? 'dropped' : ''}" role="row">
-    <span>${name}${r.dropped ? '<span class="badge todo">ירד מהפרק</span>' : r.project ? '' : '<span class="badge flex">ליד</span>'}</span>
-    <span>${vol}</span><span>${r.revenue ? `<b>${money(r.revenue)}</b><span class="when">לשנה</span>` : '<span class="when">לא הוזן</span>'}</span>
+    <span>${name}${r.dropped ? '<span class="badge todo">ירד מהפרק</span>' : ''}</span>
+    <span>${vol}${r.revenue ? `<span class="when">${money(r.revenue)} לשנה</span>` : ''}</span>
     ${[0, 1, 2, 3].map((i) => msCell(r, i)).join('')}
-    <span>${r.live ? '<span class="badge ok">פעיל</span>' : courtBadge(r.court)}${r.lead?.next_step ? `<span class="when">${esc(r.lead.next_step)}</span>` : ''}${!r.live && r.lead?.go_live ? `<span class="when">עלייה משוערת: ${fmt(r.lead.go_live)}</span>` : ''}</span>
-    <span><button class="btn small" data-lead="${r.key}">${canEditLead(S.user) ? (r.lead ? 'עדכון' : 'הוספת נתונים') : 'פרטים'}</button></span></div>`;
+    <span>${r.live ? '<span class="badge ok">פעיל</span>' : courtBadge(r.court)}${l?.waiting_on && !r.live ? `<span class="when">ממתין אצל: ${esc(l.waiting_on)}</span>` : ''}${l?.next_step ? `<span>${esc(l.next_step)}</span>` : ''}${!r.live && l?.go_live ? `<span class="when">יעד לעלייה לאוויר: ${fmt(l.go_live)}</span>` : ''}</span>
+    <span><button class="btn small" data-lead="${r.key}">${canEditLead(S.user) ? (l ? 'עדכון' : 'הוספת נתונים') : 'פרטים'}</button></span></div>`;
 }
 function viewMgmt() {
-  const all = pipelineRows(), t = totals(all), can = canEditLead(S.user);
-  const rows = all.filter((r) => !r.dropped || S.showDropped).sort((a, b) => a.dropped - b.dropped || a.live - b.live || b.delay - a.delay || b.revenue - a.revenue || a.name.localeCompare(b.name, 'he'));
+  const all = pipelineRows(), t = totals(all), can = canEditLead(S.user), mgr = S.user.role === 'manager';
+  const rows = all.filter((r) => !r.dropped || S.showDropped).sort((a, b) => a.dropped - b.dropped || a.live - b.live || b.delay - a.delay || a.stage - b.stage || b.volMax - a.volMax || a.name.localeCompare(b.name, 'he'));
   const maxN = Math.max(1, ...t.funnel.map((f) => f.n), t.live.n);
-  const frow = (f, cls = '') => `<div class="fnlrow"><span>${f.name}</span><div class="fnlbar"><i class="${cls}" style="width:${Math.max(f.n ? 6 : 0, (f.n / maxN) * 100)}%"></i><b>${f.n}</b></div><span class="when">${f.volMax ? volRange(f.volMin, f.volMax) + ' חבילות ליום' : 'נפח לא הוזן'}${f.revenue ? ' · ' + money(f.revenue) : ''}</span></div>`;
-  const waiting = all.filter((r) => !r.dropped && !r.live && r.revenue).sort((a, b) => b.revenue - a.revenue).slice(0, 8);
-  const noData = !all.some((r) => r.volMax || r.revenue);
+  const frow = (f, cls = '') => `<div class="fnlrow"><span>${f.name}</span><div class="fnlbar"><i class="${cls}" style="width:${Math.max(f.n ? 6 : 0, (f.n / maxN) * 100)}%"></i><b>${f.n}</b></div><span class="when">${f.volMax ? volRange(f.volMin, f.volMax) + ' חבילות לחודש' : f.n ? 'נפח לא הוזן' : ''}${f.revenue ? ' · ' + money(f.revenue) : ''}</span></div>`;
+  const anyMoney = all.some((r) => !r.dropped && r.revenue);
+  const waiting = all.filter((r) => !r.dropped && !r.live && (anyMoney ? r.revenue : r.volMax)).sort((a, b) => b.revenue - a.revenue || b.volMax - a.volMax).slice(0, 8);
   return `<div class="msum kpis">
       <div><b>${t.pipeline.n}</b><span>לקוחות בצנרת</span></div>
-      <div><b>${t.pipeline.volMax ? volRange(t.pipeline.volMin, t.pipeline.volMax) : 'לא הוזן'}</b><span>חבילות ליום, פוטנציאל בצנרת</span></div>
-      <div><b>${t.pipeline.revenue ? money(t.pipeline.revenue) : 'לא הוזן'}</b><span>הכנסה שנתית צפויה בצנרת</span></div>
-      <div class="ok"><b>${t.live.n}</b><span>עלו לאוויר${t.live.revenue ? ' · ' + money(t.live.revenue) : ''}</span></div>
-      <div class="${t.late.n ? 'over' : ''}"><b>${t.late.n}</b><span>אינטגרציות באיחור${t.late.revenue ? ' · ' + money(t.late.revenue) : ''}</span></div>
-      ${can ? '<span class="grow"></span><button class="btn primary" id="newlead">ליד חדש</button>' : ''}
+      <div><b>${t.pipeline.volMax ? volRange(t.pipeline.volMin, t.pipeline.volMax) : 'לא הוזן'}</b><span>חבילות לחודש, פוטנציאל בצנרת</span></div>
+      ${anyMoney ? `<div><b>${money(t.pipeline.revenue)}</b><span>הכנסה שנתית צפויה בצנרת</span></div>` : ''}
+      <div class="ok"><b>${t.live.n}</b><span>עלו לאוויר${t.live.volMax ? ' · ' + volRange(t.live.volMin, t.live.volMax) + ' לחודש' : ''}</span></div>
+      <div class="${t.courts.post ? 'over' : ''}"><b>${t.courts.post}</b><span>ממתינים אצלנו</span></div>
+      <div><b>${t.courts.customer}</b><span>ממתינים ללקוח</span></div>
+      <div><b>${t.courts.third}</b><span>אצל צד שלישי</span></div>
+      <div class="${t.late.n ? 'over' : ''}"><b>${t.late.n}</b><span>אינטגרציות באיחור</span></div>
     </div>
-    ${noData ? `<p class="hintline">עוד לא הוזנו נפח והכנסה צפויה.${can ? ' מוסיפים אותם בלחיצה על "ליד חדש", או על "הוספת נתונים" בשורה של לקוח קיים.' : ''}</p>` : ''}
     <div class="dash2">
       <section class="dcard" aria-label="משפך"><h2>איפה כל לקוח עומד</h2><p class="when">כל לקוח נספר באבן הדרך הראשונה שעוד לא הושלמה אצלו.</p>
         ${t.funnel.map((f) => frow(f)).join('')}${frow({ name: 'פעילים', ...t.live }, 'ok')}</section>
-      <section class="dcard" aria-label="כסף שמחכה"><h2>כסף שמחכה</h2><p class="when">הכנסה שנתית צפויה של לקוחות שעוד לא עלו לאוויר, מהגדול לקטן.</p>
-        ${waiting.length ? `<ul class="wmoney">${waiting.map((r) => `<li><span class="grow"><b>${esc(r.name)}</b><span class="when">${MILESTONES[r.stage]}${r.late ? ` · ${days(r.delay)} באיחור` : ''}</span></span>${courtBadge(r.court)}<b class="amt">${money(r.revenue)}</b></li>`).join('')}</ul>` : '<p class="empty">אין לקוחות בצנרת עם הכנסה צפויה שהוזנה.</p>'}</section>
+      <section class="dcard" aria-label="${anyMoney ? 'כסף' : 'נפח'} שמחכה"><h2>${anyMoney ? 'כסף' : 'נפח'} שמחכה</h2><p class="when">${anyMoney ? 'הכנסה שנתית צפויה' : 'נפח חודשי פוטנציאלי'} של לקוחות שעוד לא עלו לאוויר, מהגדול לקטן.</p>
+        ${waiting.length ? `<ul class="wmoney">${waiting.map((r) => `<li><span class="grow"><b>${esc(r.name)}</b><span class="when">${MILESTONES[r.stage]}: ${MS_STATUS[r.ms[r.stage]]}${r.late ? ` · ${days(r.delay)} באיחור` : ''}</span></span>${courtBadge(r.court)}<b class="amt">${anyMoney ? money(r.revenue) : volRange(r.volMin, r.volMax)}</b></li>`).join('')}</ul>` : '<p class="empty">אין לקוחות בצנרת עם נפח או הכנסה שהוזנו.</p>'}</section>
     </div>
+    <div class="row tblhead"><h2>כל הלקוחות</h2><span class="grow"></span>${can ? '<button class="btn primary" id="newlead">לקוח חדש</button>' : ''}</div>
     <div class="mtablewrap"><div class="ctable" role="table" aria-label="כל הלקוחות">
-      <div class="crow chd" role="row"><span>לקוח</span><span>נפח פוטנציאלי</span><span>הכנסה צפויה</span>${MILESTONES.map((m) => `<span>${m}</span>`).join('')}<span>במגרש של / הצעד הבא</span><span></span></div>
+      <div class="crow chd" role="row"><span>לקוח</span><span>נפח פוטנציאלי</span>${MILESTONES.map((m) => `<span>${m}</span>`).join('')}<span>ממתין אצל / אבן הדרך הבאה</span><span></span></div>
       ${rows.map(custRow).join('') || '<p class="empty" style="padding:1rem 1.2rem">אין עדיין לקוחות.</p>'}</div></div>
-    ${t.dropped ? `<p class="hintline"><button class="btn small" id="toggledropped">${S.showDropped ? 'הסתרת' : 'הצגת'} ${t.dropped === 1 ? 'ליד אחד שירד' : `${t.dropped} לידים שירדו`} מהפרק</button></p>` : ''}`;
+    <p class="hintline tools">${t.dropped ? `<button class="btn small" id="toggledropped">${S.showDropped ? 'הסתרת' : 'הצגת'} ${t.dropped === 1 ? 'לקוח אחד שירד' : `${t.dropped} לקוחות שירדו`} מהפרק</button>` : ''}${mgr ? '<span class="grow"></span><button class="btn small" id="importleads">ייבוא לקוחות מקובץ</button><button class="btn small" id="exportall">ייצוא כל הנתונים</button>' : ''}</p>`;
 }
-// ליד חדש, עדכון ליד, או נתונים מסחריים של פרויקט קיים. מי שלא מורשה לעדכן רואה את הפרטים בלי אפשרות שמירה.
+// ייבוא לקוחות מקובץ JSON שהוכן מקובץ המעקב, וייצוא כל נתוני המערכת לקובץ אחד.
+function importLeads() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    let data; try { data = JSON.parse(await f.text()); } catch { return toast('הקובץ אינו קובץ ייבוא תקין', true); }
+    let c; await act(async () => { c = await call('POST', '/leads/import', { customers: data.customers }); }, '');
+    if (c) toast(`הייבוא הושלם: ${c.created} לקוחות חדשים, ${c.linked} חוברו לפרויקטים קיימים, ${c.updated} עודכנו`);
+  };
+  inp.click();
+}
+async function exportAll() {
+  try {
+    const data = await call('GET', '/export');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    a.download = `integration-tracker-export-${S.today}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { toast(e.message, true); }
+}
+// לקוח חדש, עדכון לקוח, או נתונים מסחריים של פרויקט קיים. מי שלא מורשה לעדכן רואה את הפרטים בלי אפשרות שמירה.
 function leadDialog(r) {
-  const l = r?.lead || {}, p = r?.project || null, mgr = S.user.role === 'manager', can = canEditLead(S.user);
+  const l = r?.lead || { ms: [{ status: 'doing' }, { status: 'todo' }, { status: 'todo' }, { status: 'todo' }] }, p = r?.project || null;
+  const mgr = S.user.role === 'manager', can = canEditLead(S.user);
+  if (!l.id && p) l.ms[0].status = 'done';
   const v = (k) => esc(l[k] ?? '');
   const sel = (name, opts, cur, blank) => `<select name="${name}">${blank ? `<option value="">${blank}</option>` : ''}${opts.map(([k, lab]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${lab}</option>`).join('')}</select>`;
   const num = (name, label) => `<label>${label}<input type="number" name="${name}" min="0" step="1" inputmode="numeric" value="${v(name)}"></label>`;
+  const auto = (i) => i === 2 && !!p; // אינטגרציה של פרויקט במערכת מתמלאת לבד
+  const locked = (i) => !mgr && MANAGER_ONLY_MS.includes(i);
+  const msBlock = (i) => {
+    const m = l.ms[i] || {}, mv = (k) => esc(m[k] ?? '');
+    if (auto(i)) return `<div class="msblock"><div class="mshead"><b>${MILESTONES[i]}</b><span class="when">מתעדכן אוטומטית מהפרויקט במערכת: ${MS_STATUS[r.ms[2]]}</span></div></div>`;
+    const more = m.owner || m.blocker || m.action || m.notes || (i === 3 && l.live_at);
+    return `<fieldset class="msblock" ${locked(i) ? 'disabled' : ''}><div class="mshead"><b>${MILESTONES[i]}</b>${sel(`ms${i}_status`, Object.entries(MS_STATUS), m.status || 'todo')}<label class="inl">יעד<input type="date" name="ms${i}_due" value="${mv('due')}"></label></div>
+      <details ${more ? 'open' : ''}><summary>פירוט${locked(i) ? ' (מעדכן מנהל האינטגרציה)' : ''}${m.updated ? ` · עדכון אחרון ${fmt(m.updated)}` : ''}</summary>
+        <label>ממתין אצל / אחראי<input type="text" name="ms${i}_owner" maxlength="120" value="${mv('owner')}"></label>
+        <label>למה ממתין / חסם<textarea name="ms${i}_blocker" rows="2" maxlength="500" dir="auto">${mv('blocker')}</textarea></label>
+        <label>פעולה נדרשת להמשך<textarea name="ms${i}_action" rows="2" maxlength="500" dir="auto">${mv('action')}</textarea></label>
+        <label>הערות<textarea name="ms${i}_notes" rows="2" maxlength="1000" dir="auto">${mv('notes')}</textarea></label>
+        ${i === 3 && mgr ? `<label>תאריך תחילת הפעילות בפועל<input type="date" name="live_at" max="${S.today}" value="${v('live_at')}"></label>` : ''}
+      </details></fieldset>`;
+  };
   const d = document.createElement('div'); d.className = 'dlgwrap';
-  d.innerHTML = `<form class="dlg wide" role="dialog" aria-modal="true" aria-label="נתוני לקוח"><b>${p ? 'נתונים מסחריים: ' + esc(p.name) : l.id ? 'עדכון ליד' : 'ליד חדש'}</b>
+  d.innerHTML = `<form class="dlg wide" role="dialog" aria-modal="true" aria-label="נתוני לקוח"><b>${p ? 'נתוני לקוח: ' + esc(p.name) : l.id ? esc(l.name) : 'לקוח חדש'}</b>
     <fieldset ${can ? '' : 'disabled'}>
     ${p ? '' : `<label>שם הלקוח<input type="text" name="name" required maxlength="80" value="${v('name')}"></label>`}
-    <div class="g3">${num('vol_now', 'נפח נוכחי, חבילות ליום')}${num('vol_min', 'פוטנציאל, מינימום ליום')}${num('vol_max', 'פוטנציאל, מקסימום ליום')}</div>
+    <label>נפח פוטנציאלי, כפי שנמסר<input type="text" name="vol_text" maxlength="300" dir="auto" value="${v('vol_text')}"></label>
+    <div class="g2">${num('volm_min', 'חבילות לחודש, מינימום')}${num('volm_max', 'חבילות לחודש, מקסימום')}</div>
     <div class="g2"><label>תמהיל שירות${sel('mix', MIXES.map((x) => [x, x]), l.mix, 'לא נקבע')}</label>${num('revenue', 'הכנסה שנתית צפויה, בשקלים')}</div>
-    <div class="g2"><label>הסכמה מסחרית${sel('commercial', Object.entries(MS_STATUS), l.commercial || (p ? 'done' : 'doing'))}</label><label>חוזה${sel('contract', Object.entries(MS_STATUS), l.contract || 'todo')}</label></div>
-    <div class="g2"><label>במגרש של${sel('court', Object.entries(COURTS), l.court, 'לא נקבע')}</label><label>תאריך עלייה משוער<input type="date" name="go_live" value="${v('go_live')}"></label></div>
-    <label>הצעד הבא<input type="text" name="next_step" maxlength="200" value="${v('next_step')}"></label>
-    <label>הערות<textarea name="notes" rows="2" maxlength="2000" dir="auto">${v('notes')}</textarea></label>
-    ${mgr ? `<label>תחילת פעילות בפועל (מסמן מנהל האינטגרציה)<input type="date" name="live_at" max="${S.today}" value="${v('live_at')}"></label>` : l.live_at ? `<p>תחילת פעילות: ${fmt(l.live_at)}</p>` : ''}
-    ${l.id && !p ? `<label class="chk"><input type="checkbox" name="dropped" ${l.state === 'dropped' ? 'checked' : ''}> הליד ירד מהפרק</label>` : ''}
+    <div class="g2"><label>ממתין אצל מי?<input type="text" name="waiting_on" maxlength="200" value="${v('waiting_on')}"></label><label>תאריך יעד לעלייה לאוויר<input type="date" name="go_live" value="${v('go_live')}"></label></div>
+    <label>אבן הדרך הבאה<input type="text" name="next_step" maxlength="300" value="${v('next_step')}"></label>
+    <label>מה נדרש / סיבת העיכוב<textarea name="need" rows="2" maxlength="2000" dir="auto">${v('need')}</textarea></label>
+    <label>הערות הנהלה<textarea name="mgmt_notes" rows="2" maxlength="3000" dir="auto">${v('mgmt_notes')}</textarea></label>
+    <b class="sub">ארבע אבני הדרך</b>
+    ${[0, 1, 2, 3].map(msBlock).join('')}
+    ${l.id && !p ? `<label class="chk"><input type="checkbox" name="dropped" ${l.state === 'dropped' ? 'checked' : ''}> הלקוח ירד מהפרק</label>` : ''}
     </fieldset>
-    ${p && r.integ && !r.integ.closed ? '<p>בזמן האינטגרציה "במגרש של" נקבע אוטומטית לפי הכדור בפרויקט.</p>' : ''}
-    ${mgr && l.id && !p ? `<div class="convert"><label>תאריך פתיחת האינטגרציה<input type="date" name="start" value="${S.today}"></label><button type="button" class="btn" data-convert>הפך לאינטגרציה</button></div>` : ''}
-    <div class="row">${can ? '<button class="btn primary">שמירה</button>' : ''}<button type="button" class="btn" data-no>${can ? 'ביטול' : 'סגירה'}</button><span class="grow"></span>${mgr && l.id && !p ? '<button type="button" class="btn small" data-dellead>מחיקת הליד</button>' : ''}</div></form>`;
+    ${mgr && l.id && !p ? `<div class="convert"><label>פתיחת פרויקט אינטגרציה במערכת, מתאריך<input type="date" name="start" value="${S.today}"></label><button type="button" class="btn" data-convert>הפך לאינטגרציה</button></div>` : ''}
+    <div class="row">${can ? '<button class="btn primary">שמירה</button>' : ''}<button type="button" class="btn" data-no>${can ? 'ביטול' : 'סגירה'}</button><span class="grow"></span>${mgr && l.id && !p ? '<button type="button" class="btn small" data-dellead>מחיקת הלקוח</button>' : ''}</div></form>`;
   const done = () => { d.remove(); document.removeEventListener('keydown', key); };
   const key = (e) => { if (e.key === 'Escape') done(); };
   const form = d.querySelector('form');
-  const payload = () => { const f = Object.fromEntries(new FormData(form)); f.state = f.dropped ? 'dropped' : 'lead'; delete f.dropped; delete f.start; if (p) f.project_id = p.id; return f; };
+  const payload = () => {
+    const f = Object.fromEntries(new FormData(form)), out = { ms: [] };
+    for (const k of ['name', 'vol_text', 'volm_min', 'volm_max', 'mix', 'revenue', 'waiting_on', 'go_live', 'next_step', 'need', 'mgmt_notes', 'live_at']) out[k] = f[k] ?? '';
+    for (let i = 0; i < 4; i++) out.ms.push(auto(i) || locked(i) ? l.ms[i] || { status: 'todo' } : Object.fromEntries(['status', 'due', 'owner', 'blocker', 'action', 'notes'].map((k) => [k, f[`ms${i}_${k}`] ?? ''])));
+    out.state = f.dropped ? 'dropped' : 'lead'; if (p) out.project_id = p.id;
+    return out;
+  };
   const save = () => (l.id ? call('PUT', '/leads/' + l.id, payload()) : call('POST', '/leads', payload()));
   d.addEventListener('click', (e) => {
     if (e.target.dataset.no !== undefined || e.target === d) return done();
     if (e.target.dataset.convert !== undefined) {
       if (!form.reportValidity()) return;
-      const start = form.elements.start.value;
+      const start = form.elements.start.value, body = payload();
       done();
-      return act(async () => { await save(); const x = await call('POST', `/leads/${l.id}/convert`, { start }); S.pid = x.id; localStorage.setItem('it.pid', x.id); S.tab = 'now'; S.drawer = ''; S.data = null; }, 'הליד הפך לאינטגרציה, והפרויקט נפתח');
+      return act(async () => { await call('PUT', '/leads/' + l.id, body); const x = await call('POST', `/leads/${l.id}/convert`, { start }); S.pid = x.id; localStorage.setItem('it.pid', x.id); S.tab = 'now'; S.drawer = ''; S.data = null; }, 'הפרויקט נפתח, והאינטגרציה מנוהלת מעכשיו במערכת');
     }
-    if (e.target.dataset.dellead !== undefined) { done(); return ask(`למחוק את הליד "${l.name}"?`, 'הנתונים המסחריים שלו יימחקו. אם הליד רק לא הבשיל, עדיף לסמן "ירד מהפרק".', 'מחיקה').then((ok) => ok && act(() => call('DELETE', '/leads/' + l.id), 'הליד נמחק')); }
+    if (e.target.dataset.dellead !== undefined) { done(); return ask(`למחוק את הלקוח "${l.name}"?`, 'כל הנתונים שלו יימחקו. אם הוא רק לא הבשיל, עדיף לסמן "ירד מהפרק".', 'מחיקה').then((ok) => ok && act(() => call('DELETE', '/leads/' + l.id), 'הלקוח נמחק')); }
   });
-  d.addEventListener('submit', (e) => { e.preventDefault(); done(); act(save, 'נשמר'); });
+  d.addEventListener('submit', (e) => { e.preventDefault(); const body = payload(), go = () => (l.id ? call('PUT', '/leads/' + l.id, body) : call('POST', '/leads', body)); done(); act(go, 'נשמר'); });
   document.addEventListener('keydown', key); document.body.appendChild(d); (d.querySelector('input:not([disabled])') || d.querySelector('[data-no]')).focus();
 }
 function statusText() {
@@ -951,6 +1000,8 @@ app.addEventListener('click', (e) => {
   if (t.id === 'copylink') return navigator.clipboard.writeText(location.href).then(() => toast('הקישור הועתק'), () => toast('לא הצלחתי להעתיק. אפשר להעתיק משורת הכתובת', true));
   if (t.id === 'quicknew') return newProjectDialog();
   if (t.id === 'newlead') return leadDialog(null);
+  if (t.id === 'importleads') return importLeads();
+  if (t.id === 'exportall') return exportAll();
   if (t.id === 'toggledropped') { S.showDropped = !S.showDropped; return render(); }
   if (t.dataset.lead) { const r = pipelineRows().find((x) => x.key === t.dataset.lead); return r ? leadDialog(r) : null; }
   if (t.dataset.jump) { const row = document.querySelector(`tr[data-r="${t.dataset.jump}"]`); row?.scrollIntoView({ block: 'center', behavior: 'smooth' }); row?.querySelector('input:not([hidden]), select')?.focus({ preventScroll: true }); return; }

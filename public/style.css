@@ -407,7 +407,7 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 .plantable input[type=number] { width: 5.5rem; } .plantable tr.chg td:first-child { font-weight: 700; }
 
 /* ---- דשבורד הנהלה: צנרת הלקוחות, משפך, כסף שמחכה ומטריצת אבני הדרך ---- */
-.msum.kpis { align-items: stretch; } .msum.kpis > div { flex: 1 1 11rem; justify-content: center; } .msum.kpis > .btn { align-self: center; } .msum.kpis b { font-size: 1.35rem; }
+.msum.kpis { align-items: stretch; } .msum.kpis > div { flex: 1 1 7.5rem; justify-content: center; } .msum.kpis > .btn { align-self: center; } .msum.kpis b { font-size: 1.2rem; }
 .hintline { color: var(--mute); margin: -.25rem 0 1rem; }
 .dash2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 1rem; margin-bottom: 1rem; }
 .dcard { background: var(--card); border-radius: 18px; box-shadow: var(--shadow-up); padding: 1.1rem 1.2rem; min-width: 0; } .dcard h2 { margin: 0; font-size: 1.1rem; } .dcard > .when { margin: .1rem 0 .8rem; display: block; }
@@ -416,7 +416,7 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 .wmoney { list-style: none; margin: 0; padding: 0; } .wmoney li { display: flex; gap: .6rem; align-items: center; padding: .5rem 0; border-top: 1px solid var(--line); } .wmoney li:first-child { border-top: 0; }
 .wmoney .grow { display: flex; flex-direction: column; min-width: 0; } .wmoney .amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ctable { min-width: 1040px; }
-.crow { display: grid; grid-template-columns: 1.3fr 1.1fr .9fr repeat(4, 1fr) 1.4fr 7.2rem; gap: .7rem; align-items: center; padding: .75rem 1.2rem; border-top: 1px solid var(--line); }
+.crow { display: grid; grid-template-columns: 1.2fr 1.2fr repeat(4, 1fr) 1.9fr 6.4rem; gap: .7rem; align-items: center; padding: .75rem 1.2rem; border-top: 1px solid var(--line); }
 .crow > span { display: flex; flex-direction: column; gap: .2rem; min-width: 0; align-items: flex-start; } .crow.dropped { opacity: .6; }
 .crow.chd { font-size: .78rem; font-weight: 700; color: var(--mute); border-top: 0; padding-block: .7rem .5rem; }
 .cname { border: 0; background: none; padding: 0; font: inherit; font-size: 1.05rem; font-weight: 700; color: inherit; text-align: start; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; } .cname:hover { text-decoration-color: var(--brand); }
@@ -429,3 +429,12 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 .dlg .convert { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; background: var(--bg); border-radius: 12px; padding: .7rem; } .dlg .convert label { flex: 1; }
 @media (max-width: 900px) { .dash2 { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .dlg .g2, .dlg .g3 { grid-template-columns: 1fr; } .fnlrow { grid-template-columns: 6rem 1fr; } }
+/* שבעת הסטטוסים של אבן דרך, ופירוט אבני הדרך בחלון הלקוח */
+.mscell.wcust { background: var(--buf-bg); color: var(--buf); } .mscell.wus { background: var(--over-bg); color: var(--over); } .mscell.wthird { background: #efe7fb; color: #6b3fb5; }
+.hintline.tools { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .8rem; }
+.dlg b.sub { margin-top: .4rem; } .dlg fieldset.msblock, .dlg div.msblock { background: var(--bg); border-radius: 12px; padding: .6rem .7rem; gap: .4rem; }
+.dlg .mshead { display: grid; grid-template-columns: 8.5rem 1fr auto; gap: .6rem; align-items: center; } .dlg .mshead select { width: 100%; }
+.dlg label.inl { display: flex; gap: .4rem; align-items: center; } .dlg label.inl input { width: 9.5rem; }
+.dlg details { display: grid; gap: .5rem; } .dlg details[open] summary { margin-bottom: .4rem; } .dlg summary { cursor: pointer; color: var(--mute); font-size: .88rem; } .dlg details label { margin-bottom: .4rem; display: grid; }
+@media (max-width: 600px) { .dlg .mshead { grid-template-columns: 1fr; } }
+.tblhead { display: flex; align-items: center; margin: 0 0 .6rem; } .tblhead h2 { margin: 0; font-size: 1.1rem; }

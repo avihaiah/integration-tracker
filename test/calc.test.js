@@ -193,47 +193,57 @@ test('תכנון מקורי שמנהל המערכת משנה: חל על כל ה�
   assert.equal(validPlan({ min: 0, max: null }), true); assert.equal(validPlan({ min: 3, max: 2 }), false); assert.equal(validPlan({ min: 1.5, max: 2 }), false);
 });
 
-// ---- מחזור חיי לקוח: ליד, ארבע אבני דרך, סיכומי הדשבורד ----
-import { customerRow, customers, totals, canSeePipeline, canEditLead } from '../public/shared/pipeline.js';
+// ---- מחזור חיי לקוח: ארבע אבני דרך בשבעה סטטוסים, נפח חודשי, סיכומי הדשבורד ----
+import { customerRow, customers, totals, normalizeLead, canSeePipeline, canEditLead } from '../public/shared/pipeline.js';
+const msOf = (...st) => JSON.stringify(st.map((status) => ({ status })));
 
-test('ליד בלי פרויקט: עומד בהסכמה המסחרית, ונספר בצנרת', () => {
-  const r = customerRow({ id: 'l1', name: 'A', state: 'lead', commercial: 'doing', contract: 'todo', vol_min: 2000, vol_max: 3000, revenue: 500000, court: 'customer' }, null, {}, [], '2026-12-13');
-  assert.deepEqual(r.ms, ['doing', 'todo', 'todo', 'todo']);
+test('לקוח בלי פרויקט במערכת: הסטטוסים כפי שהוזנו, והמגרש נגזר מהסטטוס של אבן הדרך הנוכחית', () => {
+  const r = customerRow({ id: 'l1', name: 'A', state: 'lead', ms: msOf('wait_cust', 'todo', 'todo', 'todo'), volm_min: 60000, volm_max: 90000 }, null, {}, [], '2026-12-14');
+  assert.deepEqual(r.ms, ['wait_cust', 'todo', 'todo', 'todo']);
   assert.equal(r.stage, 0); assert.equal(r.court, 'customer'); assert.equal(r.late, false);
   const t = totals([r]);
-  assert.deepEqual(t.pipeline, { n: 1, volMin: 2000, volMax: 3000, revenue: 500000 });
-  assert.equal(t.funnel[0].n, 1); assert.equal(t.live.n, 0);
+  assert.deepEqual(t.pipeline, { n: 1, volMin: 60000, volMax: 90000, revenue: 0 });
+  assert.equal(t.funnel[0].n, 1); assert.deepEqual(t.courts, { post: 0, customer: 1, third: 0 });
+  assert.equal(customerRow({ id: 'l2', name: 'B', state: 'lead', ms: msOf('done', 'wait_us', 'todo', 'todo') }, null, {}, [], '2026-12-14').court, 'post');
+  assert.equal(customerRow({ id: 'l3', name: 'C', state: 'lead', ms: msOf('wait_third', 'todo', 'todo', 'todo') }, null, {}, [], '2026-12-14').court, 'third');
 });
 
-test('פרויקט בלי רשומה מסחרית: הסכמה מסחרית הושלמה, אינטגרציה בתהליך, המגרש לפי הכדור', () => {
+test('אינטגרציה שנעשתה מחוץ למערכת: סטטוס ידני, ולקוח שכל אבני הדרך שלו הושלמו הוא פעיל', () => {
+  const live = customerRow({ id: 'l1', name: 'A', state: 'lead', ms: msOf('done', 'done', 'done', 'done'), volm_max: 30000 }, null, {}, [], '2026-12-14');
+  assert.equal(live.live, true); assert.equal(live.stage, 4); assert.equal(live.court, '');
+  const waiting = customerRow({ id: 'l2', name: 'B', state: 'lead', ms: msOf('done', 'done', 'done', 'wait_cust'), volm_max: 15000 }, null, {}, [], '2026-12-14');
+  assert.equal(waiting.stage, 3); assert.equal(waiting.court, 'customer');
+  // "לא רלוונטי" נחשב כאבן דרך סגורה
+  assert.equal(customerRow({ id: 'l3', name: 'C', state: 'lead', ms: msOf('done', 'na', 'done', 'done') }, null, {}, [], '2026-12-14').live, true);
+  const t = totals([live, waiting]);
+  assert.equal(t.live.n, 1); assert.equal(t.live.volMax, 30000); assert.equal(t.pipeline.n, 1); assert.equal(t.funnel[3].n, 1);
+});
+
+test('פרויקט במערכת: האינטגרציה מתמלאת מהפרויקט ולא מהסטטוס הידני, והחוזה נגזר גם מהמשימה p2', () => {
   const p = { id: 'p1', name: 'B', start: '2026-12-06' };
-  const r = customerRow(null, p, { a1: { status: 'doing', start: '2026-12-06' } }, [], '2026-12-13');
-  assert.deepEqual(r.ms, ['done', 'todo', 'doing', 'todo']);
-  assert.equal(r.stage, 1); assert.equal(r.court, 'post'); assert.equal(r.late, true); assert.ok(r.delay > 0);
-  // חוזה: נגזר גם מהמשימה המקבילה p2
+  const r = customerRow({ id: 'l1', name: 'B', project_id: 'p1', state: 'lead', ms: msOf('done', 'doing', 'done', 'todo') }, p, { a1: { status: 'doing', start: '2026-12-06' } }, [], '2026-12-13');
+  assert.deepEqual(r.ms, ['done', 'doing', 'doing', 'todo']);
+  assert.equal(r.stage, 1); assert.equal(r.late, true); assert.ok(r.delay > 0);
   assert.equal(customerRow(null, p, { p2: { status: 'done' } }, [], '2026-12-06').ms[1], 'done');
+  assert.deepEqual(customerRow(null, p, {}, [], '2026-12-06').ms, ['done', 'todo', 'doing', 'todo']);
 });
 
-test('המתנה ללקוח באינטגרציה: המגרש של הלקוח', () => {
-  const p = { id: 'p1', name: 'B', start: '2026-11-01' }, st = {};
+test('המתנה ללקוח באינטגרציה שבמערכת: אבן הדרך מוצגת כממתינה ללקוח', () => {
+  const p = { id: 'p1', name: 'B', start: '2026-11-01' }, st = { p2: { status: 'done' } };
   for (const s of STEPS) { if (s.id === 'c0') break; st[s.id] = s.side === 'gate' ? { approved_at: '2026-11-20' } : { status: 'done', start: '2026-11-01', end: '2026-11-20' }; }
   st.c0 = { status: 'doing', start: '2026-11-22', ball: 'לקוח' };
-  assert.equal(customerRow(null, p, st, [], '2026-11-24').court, 'customer');
+  const r = customerRow(null, p, st, [], '2026-11-24');
+  assert.equal(r.ms[2], 'wait_cust'); assert.equal(r.stage, 2); assert.equal(r.court, 'customer');
 });
 
-test('תחילת פעילות: רק אחרי שכל ארבע אבני הדרך הושלמו הלקוח יוצא מהצנרת', () => {
-  const p = { id: 'p1', name: 'C', start: '2026-08-05' }, st = {};
-  for (const s of STEPS) st[s.id] = s.side === 'gate' ? { approved_at: '2026-10-21' } : { status: 'done', start: '2026-08-05', end: '2026-10-21' };
-  const lead = { id: 'l1', name: 'C', project_id: 'p1', state: 'lead', commercial: 'done', contract: 'done', revenue: 100, vol_max: 10 };
-  const closed = customerRow(lead, p, st, [], '2026-12-13');
-  assert.equal(closed.stage, 3); assert.equal(closed.live, false); assert.equal(closed.late, false);
-  const live = customerRow({ ...lead, live_at: '2026-11-01' }, p, st, [], '2026-12-13');
-  assert.equal(live.live, true);
-  const t = totals([closed, live]);
-  assert.equal(t.pipeline.n, 1); assert.equal(t.live.n, 1); assert.equal(t.funnel[3].n, 1);
+test('רשומה מהגרסה הראשונה: שלושה סטטוסים ונפח יומי מתורגמים לשבעה סטטוסים ולנפח חודשי', () => {
+  const l = normalizeLead({ id: 'l1', name: 'A', commercial: 'done', contract: 'doing', court: 'customer', vol_min: 2000, vol_max: 3000, notes: 'x', live_at: null });
+  assert.deepEqual(l.ms.map((m) => m.status), ['done', 'wait_cust', 'todo', 'todo']);
+  assert.equal(l.volm_min, 60000); assert.equal(l.volm_max, 90000); assert.equal(l.mgmt_notes, 'x');
+  assert.equal(normalizeLead({ id: 'l2', name: 'B', ms: 'not json' }).ms.length, 4);
 });
 
-test('ליד שירד מהפרק לא נספר, ופרויקטים בלי רשומה מסחרית מצטרפים לרשימה', () => {
+test('לקוח שירד מהפרק לא נספר, ופרויקטים בלי רשומה מסחרית מצטרפים לרשימה', () => {
   const rows = customers([{ id: 'l1', name: 'X', state: 'dropped', revenue: 9 }, { id: 'l2', name: 'Y', state: 'lead', project_id: 'p1' }], [{ id: 'p1', name: 'Y', start: '2026-12-01' }, { id: 'p2', name: 'Z', start: '2026-12-01' }], () => ({}), [], '2026-12-01');
   assert.deepEqual(rows.map((r) => r.key), ['l1', 'l2', 'p:p2']);
   const t = totals(rows);

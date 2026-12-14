@@ -1,7 +1,7 @@
 // מעקב אינטגרציה: Worker אחד שמגיש את הממשק ואת ה-API. נתונים ב-D1, כניסה דרך Cloudflare Access.
 import { STEPS, PAR, BODIES, ROLES, CUSTOMER, SYSADMIN, def, isPar, canEdit, holder, nextHop, applyPlan, validPlan, defaultPlan } from '../public/shared/model.js';
 import { todayIL, isComplete, canStart, gateState } from '../public/shared/calc.js';
-import { COURTS, MIXES, MS_STATUS, canSeePipeline, canEditLead } from '../public/shared/pipeline.js';
+import { MIXES, MS_STATUS, MS_FIELDS, MANAGER_ONLY_MS, canSeePipeline, canEditLead, normalizeLead } from '../public/shared/pipeline.js';
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (email TEXT PRIMARY KEY, name TEXT, body TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT NOT NULL)`,
@@ -29,7 +29,7 @@ async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
   // הוספת עמודות לגרסאות קודמות של המסד. שגיאת "עמודה קיימת" צפויה ומותרת.
-  for (const q of ['ALTER TABLE steps ADD COLUMN still_at TEXT', 'ALTER TABLE files ADD COLUMN return_body TEXT', 'ALTER TABLE files ADD COLUMN reply_to INTEGER', 'ALTER TABLE users ADD COLUMN guide_done INTEGER', 'ALTER TABLE steps ADD COLUMN plan_min INTEGER', 'ALTER TABLE steps ADD COLUMN plan_max INTEGER', 'ALTER TABLE steps ADD COLUMN plan_start TEXT', 'ALTER TABLE users ADD COLUMN pending INTEGER', 'ALTER TABLE users ADD COLUMN requested_by TEXT']) {
+  for (const q of ['ALTER TABLE steps ADD COLUMN still_at TEXT', ...['ms TEXT', 'vol_text TEXT', 'volm_min INTEGER', 'volm_max INTEGER', 'waiting_on TEXT', 'need TEXT', 'mgmt_notes TEXT'].map((c) => 'ALTER TABLE leads ADD COLUMN ' + c), 'ALTER TABLE files ADD COLUMN return_body TEXT', 'ALTER TABLE files ADD COLUMN reply_to INTEGER', 'ALTER TABLE users ADD COLUMN guide_done INTEGER', 'ALTER TABLE steps ADD COLUMN plan_min INTEGER', 'ALTER TABLE steps ADD COLUMN plan_max INTEGER', 'ALTER TABLE steps ADD COLUMN plan_start TEXT', 'ALTER TABLE users ADD COLUMN pending INTEGER', 'ALTER TABLE users ADD COLUMN requested_by TEXT']) {
     try { await db.prepare(q).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
   }
   schemaReady = true;
@@ -392,26 +392,43 @@ async function undo(env, user, pid) {
 }
 
 // ---- ליד ונתונים מסחריים ----
-// בדיקת השדות של ליד. מחזיר { error } או { v } עם הערכים לשמירה. תאריך תחילת הפעילות: מנהל האינטגרציה בלבד.
+// בדיקת השדות של לקוח. מחזיר { error } או { v } עם הערכים לשמירה.
+// אבני הדרך אינטגרציה ותחילת פעילות: מנהל האינטגרציה בלבד. "עדכון אחרון" של אבן דרך מתמלא כשמשהו בה השתנה.
 function leadFields(body, user, cur) {
   const str = (x, max) => String(x ?? '').trim().slice(0, max);
-  const num = (x, max) => { if (x === null || x === undefined || x === '') return null; const n = Number(x); return Number.isInteger(n) && n >= 0 && n <= max ? n : NaN; };
+  const num = (x, max) => { if (x === null || x === undefined || x === '') return null; const k = Number(x); return Number.isInteger(k) && k >= 0 && k <= max ? k : NaN; };
+  const mgr = user.role === 'manager', today = todayIL(), old = cur ? normalizeLead(cur).ms : null;
+  const inMs = Array.isArray(body.ms) ? body.ms : [];
+  let badDate = false;
+  const ms = [0, 1, 2, 3].map((i) => {
+    const o = old?.[i] || { status: 'todo' };
+    if (!mgr && MANAGER_ONLY_MS.includes(i)) return o;
+    const b = inMs[i] || {};
+    const m = { status: MS_STATUS[b.status] ? b.status : cur ? o.status : i === 0 ? 'doing' : 'todo', due: b.due || null, owner: str(b.owner, 120) || null, blocker: str(b.blocker, 500) || null, action: str(b.action, 500) || null, notes: str(b.notes, 1000) || null };
+    if (m.due && !isDate(m.due)) badDate = true;
+    const same = MS_FIELDS.every((k) => k === 'updated' || (m[k] ?? null) === (o[k] ?? null));
+    m.updated = same ? o.updated || null : today;
+    return m;
+  });
   const v = {
     name: str(body.name ?? cur?.name, 80), state: body.state === 'dropped' ? 'dropped' : 'lead',
-    vol_now: num(body.vol_now, 1e7), vol_min: num(body.vol_min, 1e7), vol_max: num(body.vol_max, 1e7), revenue: num(body.revenue, 1e11),
-    mix: MIXES.includes(body.mix) ? body.mix : null, court: COURTS[body.court] ? body.court : null,
-    go_live: body.go_live || null, next_step: str(body.next_step, 200) || null, notes: str(body.notes, 2000) || null,
-    commercial: MS_STATUS[body.commercial] ? body.commercial : 'doing', contract: MS_STATUS[body.contract] ? body.contract : 'todo',
-    live_at: user.role === 'manager' ? body.live_at || null : cur?.live_at || null,
+    vol_text: str(body.vol_text, 300) || null, volm_min: num(body.volm_min, 1e9), volm_max: num(body.volm_max, 1e9), revenue: num(body.revenue, 1e11),
+    mix: MIXES.includes(body.mix) ? body.mix : null, go_live: body.go_live || null,
+    next_step: str(body.next_step, 300) || null, waiting_on: str(body.waiting_on, 200) || null, need: str(body.need, 2000) || null, mgmt_notes: str(body.mgmt_notes, 3000) || null,
+    live_at: mgr ? body.live_at || null : cur?.live_at || null, ms: JSON.stringify(ms),
+    vol_min: null, vol_max: null, notes: null, // שדות הגרסה הראשונה מתרוקנים בשמירה, הערכים עברו לשדות החדשים
   };
   if (!v.name) return { error: 'חסר שם לקוח' };
-  if ([v.vol_now, v.vol_min, v.vol_max, v.revenue].some((x) => Number.isNaN(x))) return { error: 'נפח והכנסה הם מספרים שלמים, בלי פסיקים' };
-  if (v.vol_min !== null && v.vol_max !== null && v.vol_max < v.vol_min) return { error: 'הנפח המקסימלי קטן מהמינימלי' };
-  if ((v.go_live && !isDate(v.go_live)) || (v.live_at && !isDate(v.live_at))) return { error: 'תאריך לא תקין' };
-  if (v.live_at && v.live_at > todayIL()) return { error: 'תחילת פעילות היא תאריך שכבר קרה' };
+  if ([v.volm_min, v.volm_max, v.revenue].some((x) => Number.isNaN(x))) return { error: `${v.name}: נפח והכנסה הם מספרים שלמים, בלי פסיקים` };
+  if (v.volm_min !== null && v.volm_max !== null && v.volm_max < v.volm_min) return { error: `${v.name}: הנפח המקסימלי קטן מהמינימלי` };
+  if (badDate || (v.go_live && !isDate(v.go_live)) || (v.live_at && !isDate(v.live_at))) return { error: `${v.name}: תאריך לא תקין` };
   return { v };
 }
-const LEAD_COLS = ['name', 'state', 'vol_now', 'vol_min', 'vol_max', 'mix', 'revenue', 'go_live', 'court', 'next_step', 'notes', 'commercial', 'contract', 'live_at'];
+const LEAD_COLS = ['name', 'state', 'vol_text', 'volm_min', 'volm_max', 'mix', 'revenue', 'go_live', 'next_step', 'waiting_on', 'need', 'mgmt_notes', 'live_at', 'ms', 'vol_min', 'vol_max', 'notes'];
+const leadInsert = (db, id, pid, v, by, now) => db.prepare(`INSERT INTO leads (id, project_id, ${LEAD_COLS.join(', ')}, created_by, created_at, updated_by, updated_at) VALUES (?,?,${LEAD_COLS.map(() => '?').join(',')},?,?,?,?)`).bind(id, pid, ...LEAD_COLS.map((c) => v[c]), by, now, by, now);
+const leadUpdate = (db, id, v, by, now) => db.prepare(`UPDATE leads SET ${LEAD_COLS.map((c) => c + ' = ?').join(', ')}, updated_by = ?, updated_at = ? WHERE id = ?`).bind(...LEAD_COLS.map((c) => v[c]), by, now, id);
+// הטבלאות שיוצאות בקובץ הייצוא. תוכן הקבצים המצורפים (file_chunks) והיסטוריית הביטולים לא נכללים.
+const EXPORT_TABLES = ['projects', 'steps', 'log', 'leads', 'users', 'settings', 'templates', 'files', 'feedback'];
 
 // ---- ניתוב ----
 async function api(request, env, url) {
@@ -509,6 +526,36 @@ async function api(request, env, url) {
 
   if ((r = path.match(/^\/projects\/([\w-]+)\/steps\/(\w+)$/)) && m === 'POST') return stepAction(env, user, r[1], r[2], body);
 
+  // ייצוא כל נתוני המערכת לקובץ אחד, למשל לקראת מעבר לסביבה אחרת. מנהל האינטגרציה בלבד.
+  if (path === '/export' && m === 'GET') {
+    if (!manager) return fail(403, 'רק מנהל האינטגרציה מייצא נתונים');
+    const out = { exported_at: new Date().toISOString(), tables: {} };
+    for (const t of EXPORT_TABLES) out.tables[t] = (await env.DB.prepare(`SELECT * FROM ${t}`).all()).results;
+    return json(out);
+  }
+  // ייבוא לקוחות מקובץ. לקוח ששמו כבר קיים מתעדכן, פרויקט קיים באותו שם מקבל את הנתונים, והשאר נוצרים כלקוחות חדשים.
+  if (path === '/leads/import' && m === 'POST') {
+    if (!manager) return fail(403, 'רק מנהל האינטגרציה מייבא לקוחות');
+    const list = Array.isArray(body.customers) ? body.customers : null;
+    if (!list || !list.length || list.length > 500) return fail(400, 'הקובץ לא מכיל רשימת לקוחות תקינה');
+    const key = (x) => String(x || '').trim().toLowerCase();
+    const leads = (await env.DB.prepare('SELECT * FROM leads').all()).results, projs = (await env.DB.prepare('SELECT id, name FROM projects').all()).results;
+    const byName = new Map(leads.map((l) => [key(l.name), l])), linked = new Set(leads.map((l) => l.project_id).filter(Boolean));
+    const now = new Date().toISOString(), stmts = [], count = { created: 0, updated: 0, linked: 0 }, seen = new Set();
+    for (const c of list) {
+      const k = key(c?.name);
+      if (!k || seen.has(k)) return fail(400, k ? `הלקוח "${c.name}" מופיע פעמיים בקובץ` : 'לקוח בלי שם בקובץ');
+      seen.add(k);
+      const cur = byName.get(k) || null, f = leadFields(c, user, cur);
+      if (f.error) return fail(400, f.error);
+      if (cur) { if (cur.project_id) f.v.state = 'lead'; stmts.push(leadUpdate(env.DB, cur.id, f.v, who(user), now)); count.updated++; continue; }
+      const p = projs.find((x) => key(x.name) === k && !linked.has(x.id));
+      if (p) { f.v.name = p.name; f.v.state = 'lead'; count.linked++; } else count.created++;
+      stmts.push(leadInsert(env.DB, 'l' + crypto.randomUUID().slice(0, 8), p ? p.id : null, f.v, who(user), now));
+    }
+    await env.DB.batch(stmts);
+    return json(count);
+  }
   // ליד חדש, או נתונים מסחריים לפרויקט קיים (project_id). מזין: מנהל המכירות או מנהל האינטגרציה.
   if (path === '/leads' && m === 'POST') {
     if (!canEditLead(user)) return fail(403, 'רק מכירות או מנהל האינטגרציה מזינים ליד');
@@ -521,9 +568,8 @@ async function api(request, env, url) {
     }
     const f = leadFields(body, user, null);
     if (f.error) return fail(400, f.error);
-    const id = 'l' + crypto.randomUUID().slice(0, 8), now = new Date().toISOString();
-    await env.DB.prepare(`INSERT INTO leads (id, project_id, ${LEAD_COLS.join(', ')}, created_by, created_at, updated_by, updated_at) VALUES (?,?,${LEAD_COLS.map(() => '?').join(',')},?,?,?,?)`)
-      .bind(id, pid, ...LEAD_COLS.map((c) => f.v[c]), who(user), now, who(user), now).run();
+    const id = 'l' + crypto.randomUUID().slice(0, 8);
+    await leadInsert(env.DB, id, pid, f.v, who(user), new Date().toISOString()).run();
     return json({ id });
   }
   if ((r = path.match(/^\/leads\/(\w+)$/))) {
@@ -534,8 +580,7 @@ async function api(request, env, url) {
       const f = leadFields(body, user, lead);
       if (f.error) return fail(400, f.error);
       if (lead.project_id) f.v.state = 'lead'; // לקוח שכבר באינטגרציה אינו "ירד מהפרק"
-      await env.DB.prepare(`UPDATE leads SET ${LEAD_COLS.map((c) => c + ' = ?').join(', ')}, updated_by = ?, updated_at = ? WHERE id = ?`)
-        .bind(...LEAD_COLS.map((c) => f.v[c]), who(user), new Date().toISOString(), lead.id).run();
+      await leadUpdate(env.DB, lead.id, f.v, who(user), new Date().toISOString()).run();
       return json({ ok: true });
     }
     if (m === 'DELETE') {

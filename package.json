@@ -5,7 +5,11 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build": "vite build",
+    "preview:copilot": "vite build && vite preview",
+    "lists": "node scripts/sharepoint-lists.mjs",
+    "parity": "node test/parity.mjs"
   },
   "devDependencies": {
     "vite": "^7.3.8",

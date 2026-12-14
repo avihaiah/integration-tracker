@@ -5,3 +5,4 @@ node_modules
 # נתוני לקוחות וצילומי מסך אמיתיים לא נכנסים למאגר
 copilot/data/*.json
 copilot/screenshots/
+dist

@@ -68,7 +68,7 @@ export function memoryStore({ data, deny = () => false, onChange = () => {} } = 
   return store;
 }
 
-// תוכן הקבצים בזיכרון, מעל אותו אחסון: השורה בטבלה files והתוכן במפה. persist: שמירה (בתצוגה המקומית).
+// תוכן הקבצים בזיכרון, מעל אותו אחסון: השורה בטבלה files והתוכן במפה. onChange: נקרא אחרי כל שינוי (שמירה בתצוגה המקומית).
 export function memoryFiles(store, { bytes = new Map(), onChange = () => {} } = {}) {
   return {
     bytes,

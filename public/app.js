@@ -2,6 +2,13 @@ import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, IMPORT, def, canEdit, hold
 import { baseUs, eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, autofill, workdays } from '/shared/calc.js';
 import { mapTime } from '/map.js';
 import { MILESTONES, MS_STATUS, COURTS, MIXES, MANAGER_ONLY_MS, msClosed, canSeePipeline, canEditLead, customers, totals } from '/shared/pipeline.js';
+import { MODE } from '/config.js';
+
+// מצב קופיילוט: אין שרת. כל קריאה לנתונים עוברת אל BE (adapters/index.js), שמריץ את הלוגיקה בדפדפן.
+const COPILOT = MODE === 'copilot';
+let BE = null;
+// גופים שלא בוחרים בהרשמה עצמית. רק מנהל האינטגרציה משייך אליהם.
+const NO_SELF_REGISTER = ['הנהלה', 'מכירות'];
 
 const S = { drawer: '', dtab: 'log', stepFilter: 'all', openPh: null, sysadmin: false, real: null, viewAs: JSON.parse(sessionStorage.getItem('it.viewas') || 'null'), side: localStorage.getItem('it.side') || 'full', contacts: [], feedback: null, nudge: [], planEdit: '', templates: [], tplEdit: '', library: [], allSteps: [], leads: [], showDropped: false, retro: null, dismissed: JSON.parse(localStorage.getItem('it.dismiss') || '[]'), user: null, projects: [], users: [], holidays: [], today: '', pid: localStorage.getItem('it.pid'), data: null, tab: sessionStorage.getItem('it.tab') || 'home', homeTab: localStorage.getItem('it.hometab') || 'tiles', mapView: localStorage.getItem('it.mapview') || 'time', mapDeps: false, mapBase: false, mapPar: false, pending: [], mine: localStorage.getItem('it.mine') === '1', logRef: '' };
 const app = document.getElementById('app');
@@ -44,6 +51,7 @@ document.addEventListener('click', (e) => {
 // "לפעול בתור": פעולות כתיבה של מנהל המערכת נשלחות בשם סוג המשתמש שנבחר, והשרת בודק אותן בהרשאות שלו.
 const actAs = (method) => (S.viewAs && method !== 'GET' ? { 'X-Act-As': encodeURIComponent(JSON.stringify(S.viewAs)) } : {});
 async function call(method, path, body) {
+  if (COPILOT) return BE.call(method, path, body);
   const r = await fetch('/api' + path, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...actAs(method) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'שגיאה'), { status: r.status });
@@ -60,14 +68,27 @@ async function boot() {
     // פרויקט שלא קיים (נמחק, או קישור ישן): חוזרים למסך הבית במקום לפתוח פרויקט אחר.
     if (!S.projects.some((p) => p.id === S.pid)) { S.pid = S.projects[0]?.id || null; if (PROJECT_TABS.includes(S.tab)) { S.tab = 'home'; S.drawer = ''; } }
     if (S.pid) await loadProject(); else render();
+    loadedAt = Date.now();
     tourAuto();
   } catch (e) {
     if (e.status === 403) {
       const me = await call('GET', '/me').catch(() => ({}));
+      if (COPILOT) return accessScreen(me);
       app.innerHTML = `<div class="center"><h1>מעקב אינטגרציה</h1>${me.waiting ? `<p>הכתובת ${esc(me.email || '')} נרשמה, והיא ממתינה לאישור של מנהל המערכת.</p><p>אחרי האישור אפשר יהיה להיכנס. אין צורך להירשם שוב.</p>` : `<p>הכתובת ${esc(me.email || '')} עוד לא רשומה במערכת.</p><p>פנה למנהל האינטגרציה כדי שיוסיף אותך.</p>`}</div>`;
     } else app.innerHTML = `<div class="center"><p>לא הצלחתי לטעון את המערכת. ${esc(e.message)}</p><button class="btn" id="reload">ניסיון נוסף</button></div>`;
   }
 }
+
+// מצב קופיילוט: מי שלא רשום בוחר גוף ושולח בקשה, ומי שממתין רואה שהבקשה אצל מנהל האינטגרציה.
+function accessScreen(me) {
+  const opts = BODIES.filter((b) => !NO_SELF_REGISTER.includes(b)).map((b) => `<option>${esc(b)}</option>`).join('');
+  app.innerHTML = `<div class="center"><h1>מעקב אינטגרציה</h1>${me.waiting
+    ? `<p>הבקשה של ${esc(me.email || '')} נשלחה, והיא ממתינה לאישור של מנהל האינטגרציה.</p><p>אחרי האישור אפשר יהיה להיכנס. אין צורך להירשם שוב.</p><button class="btn" id="recheck">בדיקה מחדש</button>`
+    : `<p>הכתובת ${esc(me.email || '')} עוד לא רשומה במערכת.</p><p>לאיזה גוף אתם שייכים? הבקשה תגיע למנהל האינטגרציה, ואחרי האישור שלו אפשר יהיה להיכנס.</p>
+      <form class="inline" id="register"><label>הגוף שלי<select name="body" required><option value="">בחירה</option>${opts}</select></label><button class="btn primary">שליחת בקשה</button></form>`}</div>`;
+}
+// בעל ההרשאות של מנהל המערכת: בקופיילוט זה מנהל האינטגרציה, ובאתר החי מנהל המערכת כשאינו פועל בתור אחר.
+const isOwner = () => (COPILOT ? !!S.real?.owner : S.sysadmin && !S.viewAs);
 
 // מנהל המערכת יכול להיכנס למערכת בתור כל סוג משתמש: לראות מה שהוא רואה, וגם לבצע פעולות בשמו.
 function applyView() {
@@ -96,6 +117,7 @@ const ICON = {
   eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
   home: svg('<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'), back: svg('<path d="M9 6l6 6-6 6"/>'), time: svg('<path d="M4 6h9M8 12h12M4 18h7"/>'), cols: svg('<rect x="4" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="11" rx="1"/><rect x="16" y="4" width="4" height="14" rx="1"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01"/>'), fold: svg('<path d="M9 6l6 6-6 6"/>'),
+  refresh: svg('<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>'),
 };
 const SHORT = { home: 'פרויקטים', now: 'עכשיו', map: 'מפה', all: 'שלבים', log: 'יומן', mgmt: 'הנהלה', docs: 'מסמכים', admin: 'ניהול' };
 const PROJECT_TABS = ['now', 'map', 'all', 'log', 'retro'];
@@ -185,7 +207,7 @@ function render() {
   // שתי רמות: "כל הפרויקטים" (מסך הבית, מסמכים, ניהול) ו"בתוך פרויקט", שבה התפריט מציג רק את הפרויקט.
   const inProject = PROJECT_TABS.includes(S.tab);
   const nWait = waitingAll().filter((w) => !w.cust).length, nMine = inProject ? mineCount() : 0;
-  const link = ([k, l]) => { const n = k === 'now' ? nMine : k === 'home' ? nWait : k === 'admin' && S.sysadmin && !S.viewAs ? S.users.filter((u) => u.pending).length : 0; return `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${n ? `<span class="tabbadge">${n}</span>` : ''}</button>`; };
+  const link = ([k, l]) => { const n = k === 'now' ? nMine : k === 'home' ? nWait : k === 'admin' && isOwner() ? S.users.filter((u) => u.pending).length : 0; return `<button class="navlink" data-tab="${k}" aria-current="${S.tab === k || (k === 'all' && S.tab === 'retro') ? 'page' : 'false'}" title="${l}">${ICON[k]}<span class="lbl">${l}</span><span class="short">${SHORT[k]}</span>${n ? `<span class="tabbadge">${n}</span>` : ''}</button>`; };
   const who = S.viewAs ? `בתור ${ROLES[S.user.role]}` : esc(S.user.name || S.user.email);
   const menu = inProject
     ? `<button class="navlink backlink" data-tab="home" title="חזרה לכל הפרויקטים">${ICON.back}<span class="lbl">כל הפרויקטים</span><span class="short">פרויקטים</span></button>
@@ -193,18 +215,19 @@ function render() {
     : `<div class="navgroup">כל הפרויקטים</div>${htabs.slice(0, 2).map(link).join('')}${mgr ? `<div class="navgroup">מערכת</div>${link(htabs[2])}` : ''}`;
   const seg = S.tab === 'map' ? `<div class="segctl" role="group" aria-label="תצוגת המפה" data-v="${S.mapView}"><button data-mapview="time" aria-pressed="${S.mapView === 'time'}">${ICON.time}ציר זמן</button><button data-mapview="phase" aria-pressed="${S.mapView === 'phase'}">${ICON.cols}לפי שלבים</button></div>` : '';
   // לחיצה על הלוגו: מי שמורשה לניהול מגיע לעמוד הניהול, כל השאר למסך הבית.
-  const logoBtn = `<button class="logobtn" data-tab="${mgr ? 'admin' : 'home'}" title="${mgr ? 'ניהול' : 'כל הפרויקטים'}" aria-label="${mgr ? 'מעבר לעמוד הניהול' : 'מעבר למסך הבית'}"><img class="logo" src="/logo.png" alt="דואר ישראל"></button>`;
+  const logoBtn = `<button class="logobtn" data-tab="${mgr ? 'admin' : 'home'}" title="${mgr ? 'ניהול' : 'כל הפרויקטים'}" aria-label="${mgr ? 'מעבר לעמוד הניהול' : 'מעבר למסך הבית'}"><img class="logo" src="logo.png" alt="דואר ישראל"></button>`;
   app.innerHTML = `<div class="shell ${S.side === 'rail' ? 'rail' : ''}">
   <nav class="side" aria-label="תפריט ראשי">
     <div class="brand">${logoBtn}<b class="lbl">מעקב אינטגרציה</b></div>
     ${menu}
     <span class="grow"></span>
+    ${COPILOT ? `<button class="navlink" id="refresh" title="רענון הנתונים">${ICON.refresh}<span class="lbl">רענון</span></button>` : ''}
     <button class="navlink" id="openguide" title="מדריך">${ICON.help}<span class="lbl">מדריך</span></button>
     <button class="navlink" id="sidefold" title="${S.side === 'rail' ? 'הרחבת התפריט' : 'כיווץ התפריט'}" aria-expanded="${S.side !== 'rail'}"><span class="foldic">${ICON.fold}</span><span class="lbl">כיווץ התפריט</span></button>
     <div class="me" title="${who} · ${esc(S.user.body)}"><span class="avatar">${esc((S.user.name || S.user.body || '?').trim()[0])}</span><span class="lbl"><b>${who}</b><span>${S.sysadmin && !S.viewAs ? 'כל ההרשאות, בלי שיוך לצוות' : esc(S.user.body)}${S.viewAs || S.sysadmin ? '' : ' · ' + ROLES[S.user.role]}</span></span></div>
   </nav>
   <div class="page">
-    <header class="mtop">${logoBtn}<b class="mproj">${inProject ? esc(p.name) : 'מעקב אינטגרציה'}</b><button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
+    <header class="mtop">${logoBtn}<b class="mproj">${inProject ? esc(p.name) : 'מעקב אינטגרציה'}</b>${COPILOT ? `<button class="iconbtn" id="refresh2" aria-label="רענון הנתונים">${ICON.refresh}</button>` : ''}<button class="iconbtn" id="openguide2" aria-label="מדריך">${ICON.help}</button></header>
     ${viewBar()}
     <main class="${S.tab === 'map' || S.tab === 'home' ? 'wide' : ''}">
     <div class="pagehead"><h1>${titles[S.tab] || ''}</h1>${inProject ? `<span>${esc(p.name)}</span>` : S.tab === 'home' && S.projects.length ? '<span>בחרו פרויקט כדי להיכנס אליו. בפנים רואים רק את מה ששייך לו.</span>' : ''}${seg}${S.tab === 'home' && mgr ? '<button class="btn primary headbtn" id="quicknew">פרויקט חדש</button>' : ''}</div>
@@ -950,14 +973,14 @@ function planAdmin() {
 }
 function viewAdmin() {
   // רק מנהל המערכת מוסיף, משנה ומסיר משתמשים ישירות. מנהל אינטגרציה מגיש בקשה להוספה, והיא מחכה לאישור.
-  const owner = S.sysadmin && !S.viewAs, waitingUsers = S.users.filter((u) => u.pending);
+  const owner = isOwner(), waitingUsers = S.users.filter((u) => u.pending);
   return `<h2>פרויקט חדש</h2>
     <form class="inline" id="newproj"><label>שם הלקוח או הפרויקט<input type="text" name="name" required maxlength="80"></label><label>תאריך פתיחה<input type="date" name="start" required value="${S.today}"></label><button class="btn primary">פתיחה</button></form>
     <h2>משתמשים</h2>
     <p class="empty" style="padding:0">כניסה למערכת מותרת לכתובות בדומיין postil.com, ורק מי שרשום כאן רואה נתונים.</p>
     <form class="inline" id="newuser"><label>מייל<input type="email" name="email" required dir="ltr"></label><label>שם<input type="text" name="name"></label>
       <label>גוף<select name="body">${BODIES.map((b) => `<option>${b}</option>`).join('')}</select></label>
-      <label>תפקיד<select name="role">${Object.entries(ROLES).filter(([k]) => owner || k !== 'manager').map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">${owner ? 'הוספה או עדכון' : 'שליחה לאישור מנהל המערכת'}</button></form>
+      <label>תפקיד<select name="role">${Object.entries(ROLES).filter(([k]) => (owner && !COPILOT) || k !== 'manager').map(([k, v]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${v}</option>`).join('')}</select></label><button class="btn">${owner ? 'הוספה או עדכון' : 'שליחה לאישור מנהל המערכת'}</button></form>
     ${owner ? '' : `<p class="empty" style="padding:0 0 .5rem">משתמש חדש נכנס למערכת רק אחרי שמנהל המערכת מאשר אותו. שינוי או הסרה של משתמש קיים, והגדרת מנהל אינטגרציה, נעשים רק על ידו${S.adminEmail ? `: <a href="mailto:${esc(S.adminEmail)}?subject=${encodeURIComponent('מעקב אינטגרציה: בקשה בנושא משתמשים')}">פנייה במייל</a>` : ''}.</p>`}
     ${owner && waitingUsers.length ? `<div class="retroerr"><b>${waitingUsers.length === 1 ? 'בקשה אחת להוספת משתמש ממתינה לאישור שלך' : `${waitingUsers.length} בקשות להוספת משתמש ממתינות לאישור שלך`}</b></div>` : ''}
     <div class="tablewrap"><table><thead><tr><th>מייל</th><th>שם</th><th>גוף</th><th>תפקיד</th><th></th></tr></thead><tbody>
@@ -1000,6 +1023,8 @@ app.addEventListener('click', (e) => {
   if (t.id === 'copylink') return navigator.clipboard.writeText(location.href).then(() => toast('הקישור הועתק'), () => toast('לא הצלחתי להעתיק. אפשר להעתיק משורת הכתובת', true));
   if (t.id === 'quicknew') return newProjectDialog();
   if (t.id === 'reload') return location.reload();
+  if (t.id === 'recheck') { BE?.refresh(); return boot(); }
+  if (t.closest('#refresh') || t.closest('#refresh2')) return refreshNow();
   if (t.id === 'newlead') return leadDialog(null);
   if (t.id === 'importleads') return importLeads();
   if (t.id === 'exportall') return exportAll();
@@ -1106,7 +1131,8 @@ app.addEventListener('change', (e) => {
         const h = { 'X-File-Name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream', ...actAs('POST') };
         if (t.dataset.reply) h['X-Reply-To'] = t.dataset.reply;
         if (t.dataset.return) h['X-Return-Body'] = encodeURIComponent(t.dataset.return);
-        const r = await fetch(`/api/projects/${t.dataset.lib ? '_library' : S.pid}/steps/${t.dataset.upload}/files`, { method: 'POST', headers: h, body: f });
+        const url = `/api/projects/${t.dataset.lib ? '_library' : S.pid}/steps/${t.dataset.upload}/files`;
+        const r = COPILOT ? await BE.upload(url, h, f) : await fetch(url, { method: 'POST', headers: h, body: f });
         if (!r.ok) throw new Error(`${f.name}: ` + ((await r.json().catch(() => ({}))).error || 'ההעלאה נכשלה'));
       }
     }, t.dataset.reply ? 'הקובץ הוחזר' : list.length > 1 ? `${list.length} קבצים הועלו` : 'הקובץ צורף');
@@ -1135,6 +1161,7 @@ app.addEventListener('submit', (e) => {
   if (e.target.id === 'tplform') {
     return act(async () => { await call('PUT', '/templates/' + f.step, { subject: f.subject, body: f.body }); S.tplEdit = ''; }, 'התבנית נשמרה');
   }
+  if (e.target.id === 'register') return call('POST', '/me/register', f).then(() => boot()).catch((err) => toast(err.message, true));
   if (e.target.id === 'newhol') return act(() => call('PUT', '/holidays', { holidays: [...S.holidays, f.d] }), 'עודכן');
 });
 
@@ -1145,9 +1172,39 @@ app.addEventListener('keydown', (e) => {
 });
 
 // רענון שקט כל חצי דקה, רק כשלא מקלידים.
-setInterval(() => {
-  const a = document.activeElement;
-  if ((S.pid || S.tab === 'home') && document.visibilityState === 'visible' && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]') && S.tab !== 'retro' && T.i < 0) (S.tab === 'home' ? refreshAll() : loadProject(true));
+// מצב קופיילוט: כל קריאה לנתונים עולה כסף, ולכן אין רענון קבוע. רענון כשחוזרים לחלון אחרי שתי דקות לפחות, ובלחצן "רענון".
+const quietNow = () => { const a = document.activeElement; return !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]') && S.tab !== 'retro' && T.i < 0; };
+let loadedAt = 0;
+if (!COPILOT) setInterval(() => {
+  if ((S.pid || S.tab === 'home') && document.visibilityState === 'visible' && quietNow()) (S.tab === 'home' ? refreshAll() : loadProject(true));
 }, 30000);
+else {
+  const back = () => {
+    if (!S.user || document.visibilityState !== 'visible' || Date.now() - loadedAt < 120000 || !quietNow()) return;
+    loadedAt = Date.now(); BE.refresh();
+    refreshAll().then(() => (S.pid && PROJECT_TABS.includes(S.tab) ? loadProject(true) : null));
+  };
+  addEventListener('focus', back);
+  document.addEventListener('visibilitychange', back);
+  // הורדת קובץ: אין כתובת /api/files בשרת, ולכן הקישורים נתפסים כאן והקובץ נבנה בדפדפן.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[href^="/api/files/"]');
+    if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    BE.download(a.getAttribute('href').split('/').pop()).catch((err) => toast(err.message, true));
+  }, true);
+}
+// רענון ידני: כל הנתונים נקראים מחדש, כל טבלה פעם אחת.
+function refreshNow() { BE?.refresh(); return boot().then(() => toast('הנתונים עודכנו')); }
 
-boot();
+async function start() {
+  if (COPILOT) {
+    try { BE = await (await import('/adapters/index.js')).createBackend(app); } catch (e) {
+      console.error(e);
+      app.innerHTML = `<div class="center"><p>לא הצלחתי לטעון את המערכת. ${esc(e.message)}</p><button class="btn" id="reload">ניסיון נוסף</button></div>`;
+      return;
+    }
+  }
+  boot();
+}
+start();

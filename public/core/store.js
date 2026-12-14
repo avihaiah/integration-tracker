@@ -53,6 +53,8 @@ export function cachedStore(store) {
   const drop = (t) => cache.delete(t);
   return {
     reset() { cache.clear(); },
+    // כתיבה שעקפה את העטיפה (למשל ממשק הקבצים, שכותב לטבלה files ישירות).
+    forget: (table) => drop(table),
     init: () => store.init(),
     async get(table, key) { const k = keyObj(table, key); const r = (await load(table)).find((x) => match(x, k)); return r ? clone(r) : null; },
     async list(table, where) { return (await load(table)).filter((x) => match(x, where)).map(clone); },

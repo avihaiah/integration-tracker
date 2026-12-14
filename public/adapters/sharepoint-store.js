@@ -13,7 +13,8 @@
 // 2. Keys. Tables with auto:true (log, files, history, feedback): the SharePoint item ID is our `id`. insert() returns it.
 //    Other tables: our key column(s) are stored as normal columns AND joined with '|' into the Title column, which is indexed and
 //    "enforce unique values". get() by key filters on Title. insert() of an existing Title must throw storeError('exists').
-//    Composite key (steps): Title = `${project_id}|${step_id}`.
+//    Composite key (steps): Title = `${project_id}|${step_id}`. A text key named `id` (projects, leads) has no column of its own:
+//    it lives only in Title (a column named id collides with SharePoint's built-in ID). Map Title <-> id when reading and writing.
 // 3. list(table, where): equality filters only, on the column internal names. null means "is empty". Return ALL matching items
 //    (follow paging until the end), ordered by item ID ascending (= insertion order). Do not sort by anything else; core sorts.
 //    Prefer one call per table per refresh: core/store.js cachedStore() already asks for each table once, without a filter.

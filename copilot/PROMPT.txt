@@ -1,0 +1,16 @@
+I am attaching a ZIP with a working web application called "מעקב אינטגרציה" (integration tracking, Hebrew, right-to-left). It runs today on Cloudflare and is used by real people. I want it running on Copilot Managed Runtime in our organisation, with the data in SharePoint lists.
+
+This is a port, not a rebuild. The interface, the design, the motion and the business logic must stay exactly as they are. Only the server and the database are replaced.
+
+Start by reading copilot/README-FOR-COPILOT.md in the ZIP from beginning to end. It is the full brief: what the system is, which files to keep untouched, the one part to rewrite, the SharePoint lists and their permissions, the six intended changes, the order of work and the definition of done. Then read src/index.js (the server you are porting) and the three files under public/shared/ (the logic you must not change).
+
+Work in the order given in section 10 of the brief. Begin with stage 1, the proof slice, and stop to show me the result before going on. If one of the four checks in stage 1 fails, tell me and do not work around it.
+
+Rules that matter most:
+- Do not rewrite the interface in another framework and do not restyle anything. Carry public/app.js, public/map.js, public/style.css and public/fonts/ over as they are.
+- Keep every Hebrew label and every Hebrew error message word for word.
+- The list with customer volume and revenue must be protected by SharePoint permissions, not only hidden in the interface.
+- Keep data calls to a minimum, every call costs credits. No automatic refresh every 30 seconds.
+- When something in the brief is unclear or seems to contradict the code, ask me before deciding.
+
+When you finish each stage, tell me in plain words what works, what does not, and what you assumed.

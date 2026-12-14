@@ -65,7 +65,7 @@ async function boot() {
     if (e.status === 403) {
       const me = await call('GET', '/me').catch(() => ({}));
       app.innerHTML = `<div class="center"><h1>מעקב אינטגרציה</h1>${me.waiting ? `<p>הכתובת ${esc(me.email || '')} נרשמה, והיא ממתינה לאישור של מנהל המערכת.</p><p>אחרי האישור אפשר יהיה להיכנס. אין צורך להירשם שוב.</p>` : `<p>הכתובת ${esc(me.email || '')} עוד לא רשומה במערכת.</p><p>פנה למנהל האינטגרציה כדי שיוסיף אותך.</p>`}</div>`;
-    } else app.innerHTML = `<div class="center"><p>לא הצלחתי לטעון את המערכת. ${esc(e.message)}</p><button class="btn" onclick="location.reload()">ניסיון נוסף</button></div>`;
+    } else app.innerHTML = `<div class="center"><p>לא הצלחתי לטעון את המערכת. ${esc(e.message)}</p><button class="btn" id="reload">ניסיון נוסף</button></div>`;
   }
 }
 
@@ -999,6 +999,7 @@ app.addEventListener('click', (e) => {
   if (t.id === 'baseplanreset') return ask('להחזיר את כל השלבים לברירת המחדל?', 'ההתאמות שעשית בתכנון המקורי יימחקו. התאמות של פרויקט בודד במפת הנתיב לא מושפעות.', 'החזרה לברירת המחדל').then((ok) => ok && act(() => call('PUT', '/plan', { items: {} }), 'התכנון חזר לברירת המחדל'));
   if (t.id === 'copylink') return navigator.clipboard.writeText(location.href).then(() => toast('הקישור הועתק'), () => toast('לא הצלחתי להעתיק. אפשר להעתיק משורת הכתובת', true));
   if (t.id === 'quicknew') return newProjectDialog();
+  if (t.id === 'reload') return location.reload();
   if (t.id === 'newlead') return leadDialog(null);
   if (t.id === 'importleads') return importLeads();
   if (t.id === 'exportall') return exportAll();

@@ -1,7 +1,7 @@
 // מחזור חיי לקוח: ארבע אבני דרך מעל שלבי האינטגרציה, מהליד ועד תחילת הפעילות.
 // משותף לשרת, לדפדפן ולבדיקות.
 import { STEPS, CUSTOMER, CLOSE_GATE, holder } from './model.js';
-import { summary, schedule, workdays, gateState, canStart, isComplete } from './calc.js';
+import { summary, schedule, workdays, gateState, canStart, isComplete, dayOfWeek } from './calc.js';
 
 export const MILESTONES = ['הסכמה מסחרית', 'חוזה', 'אינטגרציה', 'תחילת פעילות'];
 // שבעת הסטטוסים של קובץ מעקב הלקוחות.
@@ -13,6 +13,9 @@ export const MIXES = ['PUDO', 'מסירה לבית', 'משולב'];
 export const SALES = 'מכירות';
 // המרה של נפח יומי לחודשי: כפול 30. הנחה, לא נתון.
 export const DAYS_PER_MONTH = 30;
+// כמה ההערכה מבוססת: מה שהלקוח מסר כנפח רגיל, צפי לעתיד, או הערכה שעוד מחכה לתשובת הלקוח.
+export const VOL_CONF = { confirmed: 'נמסר מהלקוח', future: 'צפי עתידי', pending: 'ממתין לתשובה' };
+export const perDay = (monthly) => Math.round((monthly || 0) / DAYS_PER_MONTH);
 
 // מי רואה את הצנרת המסחרית (נפח וכסף), ומי מזין ליד.
 export const canSeePipeline = (u) => !!u && (u.role === 'manager' || u.role === 'viewer' || u.body === 'הנהלה' || u.body === SALES);
@@ -69,12 +72,26 @@ export function customerRow(lead, project, steps, holidays, today) {
   ];
   const first = ms.findIndex((x) => !msClosed(x));
   const live = first < 0;
-  const volMin = l?.volm_min ?? l?.volm_max ?? 0;
+  const volMin = l?.volm_min ?? l?.volm_max ?? 0, volMax = Math.max(l?.volm_max ?? 0, volMin);
+  const dayMin = perDay(volMin), dayMax = perDay(volMax), conf = VOL_CONF[l?.vol_conf] ? l.vol_conf : 'confirmed';
+  // הנפח ביום מתחלק לשלושה: פעיל היום, צפוי (נמסר מהלקוח ועוד לא עלה לאוויר), ולא מאושר (צפי עתידי או ממתין לתשובה).
+  // "נפח היום" של לקוח: אצל לקוח פעיל זה מה שעובר בפועל, ואצל לקוח שעוד לא עלה זה נפח הפתיחה שהוא מסר. היתרה עד היעד מסווגת לפי רמת הודאות.
+  // לקוח פעיל שהנפח שלו הוא צפי עתידי ואין לו נפח נוכחי: לא נספר כפעיל היום.
+  const base = n(l?.vol_now) === null ? null : Math.min(l.vol_now, dayMax || l.vol_now);
+  const rest = base === null ? [dayMin, dayMax] : [Math.max(0, dayMin - base), Math.max(0, dayMax - base)];
+  const zero = [0, 0], firm = conf === 'confirmed';
+  const split = live
+    ? { active: base !== null ? [base, base] : firm ? [dayMin, dayMax] : zero, expected: base !== null && firm ? rest : zero, unconfirmed: firm ? zero : rest }
+    : { active: zero, expected: firm ? [dayMin, dayMax] : base === null ? zero : [base, base], unconfirmed: firm ? zero : rest };
+  // אצל מי הלקוח מחכה עכשיו: בפרויקט רץ מי שמחזיק בכדור, אחרת האחראי של אבן הדרך הנוכחית או מה שהוזן ב"ממתין אצל מי".
+  const court = live ? '' : first === 2 && running ? integ.court : COURT_OF[ms[first]] || '';
+  const parties = live ? [] : first === 2 && running && integ.balls.length ? integ.balls
+    : [l?.ms[first]?.owner || l?.waiting_on || (court ? COURTS[court] : 'לא שויך')];
   return {
     key: lead?.id || 'p:' + project.id, lead: l, project: project || null, integ, ms,
     name: project?.name || lead.name, stage: live ? 4 : first, live, dropped: !project && lead?.state === 'dropped',
-    volMin, volMax: Math.max(l?.volm_max ?? 0, volMin), revenue: n(l?.revenue) ?? 0,
-    court: live ? '' : first === 2 && running ? integ.court : COURT_OF[ms[first]] || '',
+    volMin, volMax, revenue: n(l?.revenue) ?? 0,
+    dayMin, dayMax, dayNow: base, conf, split, parties, court,
     delay: running ? integ.delay : 0, late: running && integ.delay > 0,
   };
 }
@@ -88,7 +105,8 @@ export function customers(leads, projects, stepsOf, holidays, today) {
   return rows;
 }
 
-const add = (list) => list.reduce((a, r) => ({ n: a.n + 1, volMin: a.volMin + r.volMin, volMax: a.volMax + r.volMax, revenue: a.revenue + r.revenue }), { n: 0, volMin: 0, volMax: 0, revenue: 0 });
+const add = (list) => list.reduce((a, r) => ({ n: a.n + 1, volMin: a.volMin + r.volMin, volMax: a.volMax + r.volMax, dayMin: a.dayMin + r.dayMin, dayMax: a.dayMax + r.dayMax, revenue: a.revenue + r.revenue }), { n: 0, volMin: 0, volMax: 0, dayMin: 0, dayMax: 0, revenue: 0 });
+const bucket = (list, k) => list.reduce((a, r) => ({ n: a.n + (r.split[k][1] > 0 ? 1 : 0), min: a.min + r.split[k][0], max: a.max + r.split[k][1] }), { n: 0, min: 0, max: 0 });
 
 // הסיכומים של הדשבורד: צנרת (עוד לא עלו לאוויר), עלו לאוויר, באיחור, ומשפך לפי אבן הדרך הנוכחית.
 export function totals(rows) {
@@ -98,5 +116,58 @@ export function totals(rows) {
     dropped: rows.filter((r) => r.dropped).length,
     courts: Object.fromEntries(Object.keys(COURTS).map((c) => [c, open.filter((r) => !r.live && r.court === c).length])),
     funnel: MILESTONES.map((name, i) => ({ name, ...add(open.filter((r) => r.stage === i)) })),
+    day: { active: bucket(open, 'active'), expected: bucket(open, 'expected'), unconfirmed: bucket(open, 'unconfirmed') },
+    top: concentration(open), parties: byParty(open),
   };
 }
+
+// ריכוזיות: איזה חלק מהנפח היומי (לפי היעד) יושב על שלושת הלקוחות הגדולים.
+function concentration(open) {
+  const withVol = open.filter((r) => r.dayMax > 0).sort((a, b) => b.dayMax - a.dayMax), total = withVol.reduce((a, r) => a + r.dayMax, 0);
+  const top = withVol.slice(0, 3), sum = top.reduce((a, r) => a + r.dayMax, 0);
+  return { names: top.map((r) => r.name), share: total ? Math.round((sum / total) * 100) : 0, total };
+}
+// סיכום לפי גורם: כמה לקוחות שעוד לא עלו לאוויר מחכים אצל כל גורם, וכמה נפח יומי תלוי בו. לקוח שמחכה אצל כמה גורמים נספר אצל כל אחד מהם.
+function byParty(open) {
+  const map = new Map();
+  for (const r of open) for (const p of r.parties) {
+    const k = String(p).trim() || 'לא שויך', cur = map.get(k) || { name: k, n: 0, dayMax: 0, customers: [] };
+    cur.n++; cur.dayMax += r.dayMax; cur.customers.push(r.name); map.set(k, cur);
+  }
+  return [...map.values()].sort((a, b) => b.n - a.n || b.dayMax - a.dayMax || a.name.localeCompare(b.name, 'he'));
+}
+
+// מה זז: שלבים שהושלמו, שערים שאושרו (מעבר משלב לשלב) ואבני דרך שעודכנו, מהחדש לישן. מקבל את שורות הלקוחות ואת מצב השלבים של כל פרויקט.
+export function movements(rows, stepsOf, since) {
+  const out = [];
+  for (const r of rows) {
+    if (r.dropped) continue;
+    if (r.project) {
+      const st = stepsOf(r.project.id);
+      for (const s of STEPS) {
+        const x = st[s.id]; if (!x) continue;
+        if (s.side === 'gate') { if (x.approved_at) out.push({ d: x.approved_at.slice(0, 10), name: r.name, kind: 'gate', step: s.short, from: s.phase, to: Math.min(s.phase + 1, 4), closed: s.id === CLOSE_GATE }); }
+        else if (x.status === 'done' && x.end) out.push({ d: x.end.slice(0, 10), name: r.name, kind: 'step', step: s.short, from: s.phase });
+      }
+    }
+    (r.lead?.ms || []).forEach((m, i) => {
+      // מצב הפתיחה של לקוח (ביום שהוזן או יובא) אינו תזוזה.
+      if (!m.updated || (i === 2 && r.project) || m.updated === String(r.lead.created_at || '').slice(0, 10)) return;
+      out.push({ d: m.updated.slice(0, 10), name: r.name, kind: 'ms', ms: i, status: m.status });
+    });
+  }
+  return out.filter((e) => !since || e.d >= since).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.name.localeCompare(b.name, 'he')));
+}
+
+const shiftDay = (d, k) => new Date(Date.parse(d + 'T00:00:00Z') + k * 86400000).toISOString().slice(0, 10);
+// מגמה שבועית: כמה שלבים ושערים הושלמו וכמה אבני דרך עודכנו בכל אחד מהשבועות האחרונים (שבוע מתחיל ביום ראשון), מהישן לחדש.
+export function weekly(events, today, weeks = 8) {
+  const thisWeek = shiftDay(today, -dayOfWeek(today));
+  const out = Array.from({ length: weeks }, (_, i) => ({ start: shiftDay(thisWeek, -7 * (weeks - 1 - i)), steps: 0, ms: 0 }));
+  for (const e of events) {
+    const w = out.find((x) => e.d >= x.start && e.d < shiftDay(x.start, 7));
+    if (w) w[e.kind === 'ms' ? 'ms' : 'steps']++;
+  }
+  return out;
+}
+export const daysAgo = (today, k) => shiftDay(today, -k);

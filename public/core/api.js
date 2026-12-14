@@ -12,7 +12,7 @@
 // שגיאה לא צפויה נזרקת החוצה, והעוטף מחזיר 500 'שגיאת שרת'.
 import { STEPS, BODIES, ROLES, CUSTOMER, IMPORT, SYSADMIN, def, isPar, canEdit, holder, nextHop, applyPlan, validPlan, defaultPlan } from '../shared/model.js';
 import { todayIL, isComplete, canStart, gateState } from '../shared/calc.js';
-import { MIXES, MS_STATUS, MS_FIELDS, MANAGER_ONLY_MS, canSeePipeline, canEditLead, normalizeLead } from '../shared/pipeline.js';
+import { MIXES, VOL_CONF, MS_STATUS, MS_FIELDS, MANAGER_ONLY_MS, canSeePipeline, canEditLead, normalizeLead } from '../shared/pipeline.js';
 import { isForbidden } from './store.js';
 
 export const LIB = '_library'; // ספריית המסמכים הכללית, לא שייכת לפרויקט
@@ -37,7 +37,7 @@ const pick = (r, cols) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null]))
 const cmp = (a, b) => (a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1);
 const by = (...keys) => (x, y) => { for (const k of keys) { const [c, desc] = k.startsWith('-') ? [k.slice(1), true] : [k, false]; const r = cmp(x[c], y[c]); if (r) return desc ? -r : r; } return 0; };
 
-const LEAD_COLS = ['name', 'state', 'vol_text', 'volm_min', 'volm_max', 'mix', 'revenue', 'go_live', 'next_step', 'waiting_on', 'need', 'mgmt_notes', 'live_at', 'ms', 'vol_min', 'vol_max', 'notes'];
+const LEAD_COLS = ['name', 'state', 'vol_text', 'volm_min', 'volm_max', 'vol_now', 'vol_conf', 'vol_horizon', 'mix', 'revenue', 'go_live', 'next_step', 'waiting_on', 'need', 'mgmt_notes', 'live_at', 'ms', 'vol_min', 'vol_max', 'notes'];
 const STEP_COLS = ['status', 'start', 'end', 'ball', 'exp', 'approved_at', 'approved_by', 'still_at', 'plan_min', 'plan_max', 'plan_start'];
 
 export function createApi({ store, files, clock = systemClock, config = {} }) {
@@ -381,13 +381,14 @@ export function createApi({ store, files, clock = systemClock, config = {} }) {
     const v = {
       name: str(body.name ?? cur?.name, 80), state: body.state === 'dropped' ? 'dropped' : 'lead',
       vol_text: str(body.vol_text, 300) || null, volm_min: num(body.volm_min, 1e9), volm_max: num(body.volm_max, 1e9), revenue: num(body.revenue, 1e11),
+      vol_now: num(body.vol_now, 1e8), vol_conf: VOL_CONF[body.vol_conf] ? body.vol_conf : null, vol_horizon: str(body.vol_horizon, 120) || null,
       mix: MIXES.includes(body.mix) ? body.mix : null, go_live: body.go_live || null,
       next_step: str(body.next_step, 300) || null, waiting_on: str(body.waiting_on, 200) || null, need: str(body.need, 2000) || null, mgmt_notes: str(body.mgmt_notes, 3000) || null,
       live_at: mgr ? body.live_at || null : cur?.live_at || null, ms: JSON.stringify(ms),
       vol_min: null, vol_max: null, notes: null, // שדות הגרסה הראשונה מתרוקנים בשמירה, הערכים עברו לשדות החדשים
     };
     if (!v.name) return { error: 'חסר שם לקוח' };
-    if ([v.volm_min, v.volm_max, v.revenue].some((x) => Number.isNaN(x))) return { error: `${v.name}: נפח והכנסה הם מספרים שלמים, בלי פסיקים` };
+    if ([v.volm_min, v.volm_max, v.vol_now, v.revenue].some((x) => Number.isNaN(x))) return { error: `${v.name}: נפח והכנסה הם מספרים שלמים, בלי פסיקים` };
     if (v.volm_min !== null && v.volm_max !== null && v.volm_max < v.volm_min) return { error: `${v.name}: הנפח המקסימלי קטן מהמינימלי` };
     if (badDate || (v.go_live && !isDate(v.go_live)) || (v.live_at && !isDate(v.live_at))) return { error: `${v.name}: תאריך לא תקין` };
     return { v };

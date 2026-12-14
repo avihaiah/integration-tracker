@@ -202,8 +202,10 @@ test('לקוחות: יצירה, עדכון, הפיכה לאינטגרציה, י�
   err(await cour.post('/leads', { name: 'x' }), 403, 'רק מכירות או מנהל האינטגרציה מזינים ליד');
   err(await sales.post('/leads', { name: 'x', volm_min: '1,000' }), 400, 'x: נפח והכנסה הם מספרים שלמים, בלי פסיקים');
   const ms = [{ status: 'done' }, { status: 'wait_cust', owner: 'הלקוח' }, { status: 'done' }, { status: 'done' }];
-  const lid = ok(await sales.post('/leads', { name: 'לקוח חדש', volm_min: 100, volm_max: 300, revenue: 5000, ms, live_at: '2026-10-01' })).id;
+  const lid = ok(await sales.post('/leads', { name: 'לקוח חדש', volm_min: 100, volm_max: 300, revenue: 5000, vol_now: 2, vol_conf: 'future', vol_horizon: 'תוך חצי שנה', ms, live_at: '2026-10-01' })).id;
   let l = ok(await mgr.get('/bootstrap')).leads.find((x) => x.id === lid);
+  assert.deepEqual([l.vol_now, l.vol_conf, l.vol_horizon], [2, 'future', 'תוך חצי שנה']);
+  err(await sales.post('/leads', { name: 'y', vol_now: 'הרבה' }), 400, 'y: נפח והכנסה הם מספרים שלמים, בלי פסיקים');
   let m = JSON.parse(l.ms);
   // מכירות לא משנים את אבני הדרך 3 ו-4 (אינטגרציה ותחילת פעילות), ולא את תאריך תחילת הפעילות.
   assert.deepEqual(m.map((x) => x.status), ['done', 'wait_cust', 'todo', 'todo']);

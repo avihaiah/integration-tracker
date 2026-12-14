@@ -1,7 +1,7 @@
 import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, IMPORT, def, canEdit, holder, nextHop, applyPlan, defaultPlan } from '/shared/model.js';
 import { baseUs, eff, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, autofill, workdays } from '/shared/calc.js';
 import { mapTime } from '/map.js';
-import { MILESTONES, MS_STATUS, COURTS, MIXES, MANAGER_ONLY_MS, msClosed, canSeePipeline, canEditLead, customers, totals } from '/shared/pipeline.js';
+import { MILESTONES, MS_STATUS, COURTS, MIXES, VOL_CONF, MANAGER_ONLY_MS, msClosed, canSeePipeline, canEditLead, customers, totals, movements, weekly, daysAgo, perDay } from '/shared/pipeline.js';
 import { MODE } from '/config.js';
 
 // מצב קופיילוט: אין שרת. כל קריאה לנתונים עוברת אל BE (adapters/index.js), שמריץ את הלוגיקה בדפדפן.
@@ -803,6 +803,15 @@ const money = (n) => '₪' + nf(n);
 const volRange = (a, b) => (b > a ? `${nf(a)} עד ${nf(b)}` : nf(b));
 const pipelineRows = () => customers(S.leads, S.projects, stepsOf, S.holidays, S.today);
 const courtBadge = (c) => (c ? `<span class="badge ${{ post: 'over', customer: 'buf', third: 'cust' }[c]}">${COURTS[c]}</span>` : '');
+const confBadge = (r) => (r.conf === 'confirmed' || !r.dayMax ? '' : `<span class="badge buf">${VOL_CONF[r.conf]}</span>`);
+const dm = (d) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+// שורה אחת ב"מה זז": שלב שהושלם, שער שאושר (מעבר משלב לשלב), או אבן דרך שעודכנה.
+function moveLine(e) {
+  const what = e.kind === 'gate' ? (e.closed ? 'האינטגרציה נסגרה' : `עבר משלב ${PHASES[e.from]} לשלב ${PHASES[e.to]}`)
+    : e.kind === 'step' ? `הושלם: ${esc(e.step)} <span class="when">(${PHASES[e.from]})</span>`
+      : `${MILESTONES[e.ms]}: ${MS_STATUS[e.status]}`;
+  return `<li><span class="mvd">${dm(e.d)}</span><span class="grow"><b>${esc(e.name)}</b><span>${what}</span></span>${e.kind === 'gate' ? '<span class="badge ok">מעבר שלב</span>' : ''}</li>`;
+}
 const MS_CLS = { todo: 'todo', doing: 'doing', wait_cust: 'wcust', wait_us: 'wus', wait_third: 'wthird', done: 'done', na: 'todo' };
 function msCell(r, i) {
   const s = r.ms[i], g = r.integ;
@@ -815,7 +824,8 @@ function msCell(r, i) {
 }
 function custRow(r) {
   const l = r.lead;
-  const vol = r.volMax ? `<b>${volRange(r.volMin, r.volMax)}</b><span class="when">חבילות לחודש${l.mix ? ' · ' + esc(l.mix) : ''}</span>` : `<span class="when">${l?.vol_text ? esc(l.vol_text) : 'נפח לא הוזן'}</span>`;
+  const growing = r.dayNow !== null && r.dayNow < r.dayMax;
+  const vol = r.dayMax ? `<b>${growing ? `${nf(r.dayNow)} היום, יעד ` : ''}${volRange(r.dayMin, r.dayMax)}</b><span class="when">חבילות ליום${l.vol_horizon ? ' · ' + esc(l.vol_horizon) : ''}${l.mix ? ' · ' + esc(l.mix) : ''}</span>${confBadge(r)}` : `<span class="when">${l?.vol_text ? esc(l.vol_text) : 'נפח לא הוזן'}</span>`;
   const name = r.project ? `<button class="cname" data-open="${r.project.id}" title="כניסה לפרויקט">${esc(r.name)}</button>` : `<button class="cname" data-lead="${r.key}">${esc(r.name)}</button>`;
   return `<div class="crow ${r.dropped ? 'dropped' : ''}" role="row">
     <span>${name}${r.dropped ? '<span class="badge todo">ירד מהפרק</span>' : ''}</span>
@@ -828,14 +838,19 @@ function viewMgmt() {
   const all = pipelineRows(), t = totals(all), can = canEditLead(S.user), mgr = S.user.role === 'manager';
   const rows = all.filter((r) => !r.dropped || S.showDropped).sort((a, b) => a.dropped - b.dropped || a.live - b.live || b.delay - a.delay || a.stage - b.stage || b.volMax - a.volMax || a.name.localeCompare(b.name, 'he'));
   const maxN = Math.max(1, ...t.funnel.map((f) => f.n), t.live.n);
-  const frow = (f, cls = '') => `<div class="fnlrow"><span>${f.name}</span><div class="fnlbar"><i class="${cls}" style="width:${Math.max(f.n ? 6 : 0, (f.n / maxN) * 100)}%"></i><b>${f.n}</b></div><span class="when">${f.volMax ? volRange(f.volMin, f.volMax) + ' חבילות לחודש' : f.n ? 'נפח לא הוזן' : ''}${f.revenue ? ' · ' + money(f.revenue) : ''}</span></div>`;
+  const frow = (f, cls = '') => `<div class="fnlrow"><span>${f.name}</span><div class="fnlbar"><i class="${cls}" style="width:${Math.max(f.n ? 6 : 0, (f.n / maxN) * 100)}%"></i><b>${f.n}</b></div><span class="when">${f.dayMax ? volRange(f.dayMin, f.dayMax) + ' חבילות ליום' : f.n ? 'נפח לא הוזן' : ''}${f.revenue ? ' · ' + money(f.revenue) : ''}</span></div>`;
+  const dayKpi = (b, label, cls = '') => `<div class="${cls}"><b>${b.max ? volRange(b.min, b.max) : '0'}</b><span>${label}</span></div>`;
+  const moves = movements(all, stepsOf, daysAgo(S.today, 7 * 8)), recent = moves.filter((e) => e.d >= daysAgo(S.today, 14)), wk = weekly(moves, S.today, 8);
+  const wkMax = Math.max(1, ...wk.map((w) => w.steps + w.ms));
   const anyMoney = all.some((r) => !r.dropped && r.revenue);
   const waiting = all.filter((r) => !r.dropped && !r.live && (anyMoney ? r.revenue : r.volMax)).sort((a, b) => b.revenue - a.revenue || b.volMax - a.volMax).slice(0, 8);
   return `<div class="msum kpis">
       <div><b>${t.pipeline.n}</b><span>לקוחות בצנרת</span></div>
-      <div><b>${t.pipeline.volMax ? volRange(t.pipeline.volMin, t.pipeline.volMax) : 'לא הוזן'}</b><span>חבילות לחודש, פוטנציאל בצנרת</span></div>
+      ${dayKpi(t.day.active, `חבילות ליום, פעיל היום · ${t.live.n} לקוחות`, 'ok')}
+      ${dayKpi(t.day.expected, 'חבילות ליום, צפוי: נמסר מהלקוח ועוד לא פעיל')}
+      ${dayKpi(t.day.unconfirmed, 'חבילות ליום, לא מאושר: צפי עתידי או ממתין לתשובה', t.day.unconfirmed.max ? 'warn' : '')}
+      ${t.top.total ? `<div title="${esc(t.top.names.join(', '))}"><b>${t.top.share}%</b><span>מהנפח אצל ${t.top.names.length} הגדולים: ${esc(t.top.names.join(', '))}</span></div>` : ''}
       ${anyMoney ? `<div><b>${money(t.pipeline.revenue)}</b><span>הכנסה שנתית צפויה בצנרת</span></div>` : ''}
-      <div class="ok"><b>${t.live.n}</b><span>עלו לאוויר${t.live.volMax ? ' · ' + volRange(t.live.volMin, t.live.volMax) + ' לחודש' : ''}</span></div>
       <div class="${t.courts.post ? 'over' : ''}"><b>${t.courts.post}</b><span>ממתינים אצלנו</span></div>
       <div><b>${t.courts.customer}</b><span>ממתינים ללקוח</span></div>
       <div><b>${t.courts.third}</b><span>אצל צד שלישי</span></div>
@@ -844,8 +859,15 @@ function viewMgmt() {
     <div class="dash2">
       <section class="dcard" aria-label="משפך"><h2>איפה כל לקוח עומד</h2><p class="when">כל לקוח נספר באבן הדרך הראשונה שעוד לא הושלמה אצלו.</p>
         ${t.funnel.map((f) => frow(f)).join('')}${frow({ name: 'פעילים', ...t.live }, 'ok')}</section>
-      <section class="dcard" aria-label="${anyMoney ? 'כסף' : 'נפח'} שמחכה"><h2>${anyMoney ? 'כסף' : 'נפח'} שמחכה</h2><p class="when">${anyMoney ? 'הכנסה שנתית צפויה' : 'נפח חודשי פוטנציאלי'} של לקוחות שעוד לא עלו לאוויר, מהגדול לקטן.</p>
-        ${waiting.length ? `<ul class="wmoney">${waiting.map((r) => `<li><span class="grow"><b>${esc(r.name)}</b><span class="when">${MILESTONES[r.stage]}: ${MS_STATUS[r.ms[r.stage]]}${r.late ? ` · ${days(r.delay)} באיחור` : ''}</span></span>${courtBadge(r.court)}<b class="amt">${anyMoney ? money(r.revenue) : volRange(r.volMin, r.volMax)}</b></li>`).join('')}</ul>` : '<p class="empty">אין לקוחות בצנרת עם נפח או הכנסה שהוזנו.</p>'}</section>
+      <section class="dcard" aria-label="${anyMoney ? 'כסף' : 'נפח'} שמחכה"><h2>${anyMoney ? 'כסף' : 'נפח'} שמחכה</h2><p class="when">${anyMoney ? 'הכנסה שנתית צפויה' : 'נפח יומי פוטנציאלי'} של לקוחות שעוד לא עלו לאוויר, מהגדול לקטן.</p>
+        ${waiting.length ? `<ul class="wmoney">${waiting.map((r) => `<li><span class="grow"><b>${esc(r.name)}</b><span class="when">${MILESTONES[r.stage]}: ${MS_STATUS[r.ms[r.stage]]}${r.late ? ` · ${days(r.delay)} באיחור` : ''}</span></span>${confBadge(r)}${courtBadge(r.court)}<b class="amt">${anyMoney ? money(r.revenue) : volRange(r.dayMin, r.dayMax)}</b></li>`).join('')}</ul>` : '<p class="empty">אין לקוחות בצנרת עם נפח או הכנסה שהוזנו.</p>'}</section>
+    </div>
+    <div class="dash2">
+      <section class="dcard" aria-label="מה זז"><h2>מה זז</h2><p class="when">שלבים שהושלמו, מעברים בין שלבים ואבני דרך שעודכנו. למעלה שמונת השבועות האחרונים, למטה 14 הימים האחרונים.</p>
+        <div class="wk" role="img" aria-label="תזוזות בכל שבוע">${wk.map((w) => `<div title="שבוע ${dm(w.start)}: ${w.steps} שלבים ושערים, ${w.ms} אבני דרך"><b>${w.steps + w.ms || ''}</b><i style="height:${((w.steps + w.ms) / wkMax) * 100}%"></i><span>${dm(w.start)}</span></div>`).join('')}</div>
+        ${recent.length ? `<ul class="wmoney moves">${recent.slice(0, 12).map(moveLine).join('')}</ul>${recent.length > 12 ? `<p class="when">ועוד ${recent.length - 12} תזוזות ב-14 הימים האחרונים.</p>` : ''}` : '<p class="empty">לא נרשמה תזוזה ב-14 הימים האחרונים.</p>'}</section>
+      <section class="dcard" aria-label="אצל מי מחכים"><h2>אצל מי מחכים</h2><p class="when">לקוחות שעוד לא עלו לאוויר, לפי הגורם שהם מחכים אצלו עכשיו.</p>
+        ${t.parties.length ? `<ul class="wmoney">${t.parties.slice(0, 8).map((p) => `<li title="${esc(p.customers.join(', '))}"><span class="grow"><b>${esc(ballName(p.name))}</b><span class="when">${esc(p.customers.slice(0, 4).join(', '))}${p.customers.length > 4 ? ` ועוד ${p.customers.length - 4}` : ''}</span></span><span class="when">${p.dayMax ? nf(p.dayMax) + ' ליום' : ''}</span><b class="amt">${p.n}</b></li>`).join('')}</ul>${t.parties.length > 8 ? `<p class="when">ועוד ${t.parties.length - 8} גורמים, עם ${t.parties.slice(8).reduce((x, p) => x + p.n, 0)} לקוחות.</p>` : ''}` : '<p class="empty">אין לקוחות שמחכים.</p>'}</section>
     </div>
     <div class="row tblhead"><h2>כל הלקוחות</h2><span class="grow"></span>${can ? '<button class="btn primary" id="newlead">לקוח חדש</button>' : ''}</div>
     <div class="mtablewrap"><div class="ctable" role="table" aria-label="כל הלקוחות">
@@ -879,6 +901,9 @@ function leadDialog(r) {
   const v = (k) => esc(l[k] ?? '');
   const sel = (name, opts, cur, blank) => `<select name="${name}">${blank ? `<option value="">${blank}</option>` : ''}${opts.map(([k, lab]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${lab}</option>`).join('')}</select>`;
   const num = (name, label) => `<label>${label}<input type="number" name="${name}" min="0" step="1" inputmode="numeric" value="${v(name)}"></label>`;
+  const dnum = (name, label, monthly) => `<label>${label}<input type="number" name="${name}" min="0" step="1" inputmode="numeric" value="${Number.isFinite(monthly) ? perDay(monthly) : ''}"></label>`;
+  // הנפח נשמר לחודש. ערך יומי שלא שונה שומר על המספר החודשי המקורי, כדי ש-10,000 לחודש לא יהפוך ל-9,990.
+  const monthly = (day, old) => (day === '' || day === undefined ? '' : Number.isFinite(old) && Number(day) === perDay(old) ? old : Math.round(Number(day) * 30));
   const auto = (i) => i === 2 && !!p; // אינטגרציה של פרויקט במערכת מתמלאת לבד
   const locked = (i) => !mgr && MANAGER_ONLY_MS.includes(i);
   const msBlock = (i) => {
@@ -899,7 +924,9 @@ function leadDialog(r) {
     <fieldset ${can ? '' : 'disabled'}>
     ${p ? '' : `<label>שם הלקוח<input type="text" name="name" required maxlength="80" value="${v('name')}"></label>`}
     <label>נפח פוטנציאלי, כפי שנמסר<input type="text" name="vol_text" maxlength="300" dir="auto" value="${v('vol_text')}"></label>
-    <div class="g2">${num('volm_min', 'חבילות לחודש, מינימום')}${num('volm_max', 'חבילות לחודש, מקסימום')}</div>
+    <div class="g3">${num('vol_now', 'חבילות ליום, היום')}${dnum('day_min', 'יעד ליום, מינימום', l.volm_min)}${dnum('day_max', 'יעד ליום, מקסימום', l.volm_max)}</div>
+    <div class="g2"><label>כמה ההערכה מבוססת${sel('vol_conf', Object.entries(VOL_CONF), l.vol_conf || 'confirmed')}</label><label>מתי צפוי היעד<input type="text" name="vol_horizon" maxlength="120" placeholder="למשל: תוך חצי שנה" value="${v('vol_horizon')}"></label></div>
+    <p class="when">הנפח מוזן בחבילות ליום. נפח שנמסר לחודש מחלקים ב-30. "היום" נשאר ריק כשהלקוח לא מסר נפח נוכחי.</p>
     <div class="g2"><label>תמהיל שירות${sel('mix', MIXES.map((x) => [x, x]), l.mix, 'לא נקבע')}</label>${num('revenue', 'הכנסה שנתית צפויה, בשקלים')}</div>
     <div class="g2"><label>ממתין אצל מי?<input type="text" name="waiting_on" maxlength="200" value="${v('waiting_on')}"></label><label>תאריך יעד לעלייה לאוויר<input type="date" name="go_live" value="${v('go_live')}"></label></div>
     <label>אבן הדרך הבאה<input type="text" name="next_step" maxlength="300" value="${v('next_step')}"></label>
@@ -916,7 +943,8 @@ function leadDialog(r) {
   const form = d.querySelector('form');
   const payload = () => {
     const f = Object.fromEntries(new FormData(form)), out = { ms: [] };
-    for (const k of ['name', 'vol_text', 'volm_min', 'volm_max', 'mix', 'revenue', 'waiting_on', 'go_live', 'next_step', 'need', 'mgmt_notes', 'live_at']) out[k] = f[k] ?? '';
+    out.volm_min = monthly(f.day_min, l.volm_min); out.volm_max = monthly(f.day_max, l.volm_max);
+    for (const k of ['name', 'vol_text', 'vol_now', 'vol_conf', 'vol_horizon', 'mix', 'revenue', 'waiting_on', 'go_live', 'next_step', 'need', 'mgmt_notes', 'live_at']) out[k] = f[k] ?? '';
     for (let i = 0; i < 4; i++) out.ms.push(auto(i) || locked(i) ? l.ms[i] || { status: 'todo' } : Object.fromEntries(['status', 'due', 'owner', 'blocker', 'action', 'notes'].map((k) => [k, f[`ms${i}_${k}`] ?? ''])));
     out.state = f.dropped ? 'dropped' : 'lead'; if (p) out.project_id = p.id;
     return out;

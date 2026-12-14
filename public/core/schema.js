@@ -76,6 +76,8 @@ export const TABLES = {
       created_by: text(), created_at: text({ notNull: true }), updated_by: text(), updated_at: text(),
       ms: text({ added: true, long: true, json: true }), vol_text: text({ added: true, long: true }), volm_min: int({ added: true }), volm_max: int({ added: true }),
       waiting_on: text({ added: true }), need: text({ added: true, long: true }), mgmt_notes: text({ added: true, long: true }),
+      // vol_now: נפח יומי היום (אצל לקוח פעיל) או נפח הפתיחה שנמסר. vol_conf: רמת הודאות של ההערכה. vol_horizon: מתי צפוי היעד.
+      vol_conf: text({ added: true }), vol_horizon: text({ added: true }),
     },
   },
   // תבנית מייל מוכנה לשלב: נושא ונוסח. file_ids נשאר תמיד רשימה ריקה (צירוף קבצים הוסר).

@@ -454,3 +454,11 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 @media (max-width: 820px) { .pvswitch { bottom: calc(72px + 2.4rem); } }
 /* שדה עדכון ליומן עטוף בטופס כדי ש-Enter ישלח. הטופס עצמו שקוף לפריסה. */
 form.inlf { display: contents; }
+
+/* דשבורד הנהלה: מגמה שבועית ורשימת התזוזות */
+.wk { display: flex; gap: .4rem; align-items: flex-end; height: 92px; margin: .2rem 0 .8rem; }
+.wk > div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.wk i { display: block; width: 100%; min-height: 2px; border-radius: 5px 5px 0 0; background: var(--brand); }
+.wk b { font-size: .8rem; font-variant-numeric: tabular-nums; } .wk span { font-size: .72rem; color: var(--muted, #6b7280); margin-top: .15rem; }
+.moves .mvd { font-variant-numeric: tabular-nums; min-width: 2.6rem; color: var(--muted, #6b7280); }
+.msum.kpis > .warn b { color: #b45309; }

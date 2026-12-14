@@ -220,6 +220,8 @@ Customers: expected volume, revenue and the four milestones. RESTRICTED.
 | `waiting_on` | Single line of text (255) |  |
 | `need` | Multiple lines of text (plain text, not rich text, no append) |  |
 | `mgmt_notes` | Multiple lines of text (plain text, not rich text, no append) |  |
+| `vol_conf` | Single line of text (255) |  |
+| `vol_horizon` | Single line of text (255) |  |
 
 ## `templates` → list `it_templates`
 

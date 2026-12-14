@@ -194,7 +194,7 @@ test('תכנון מקורי שמנהל המערכת משנה: חל על כל ה�
 });
 
 // ---- מחזור חיי לקוח: ארבע אבני דרך בשבעה סטטוסים, נפח חודשי, סיכומי הדשבורד ----
-import { customerRow, customers, totals, normalizeLead, canSeePipeline, canEditLead } from '../public/shared/pipeline.js';
+import { customerRow, customers, totals, normalizeLead, canSeePipeline, canEditLead, movements, weekly } from '../public/shared/pipeline.js';
 const msOf = (...st) => JSON.stringify(st.map((status) => ({ status })));
 
 test('לקוח בלי פרויקט במערכת: הסטטוסים כפי שהוזנו, והמגרש נגזר מהסטטוס של אבן הדרך הנוכחית', () => {
@@ -202,7 +202,7 @@ test('לקוח בלי פרויקט במערכת: הסטטוסים כפי שהו�
   assert.deepEqual(r.ms, ['wait_cust', 'todo', 'todo', 'todo']);
   assert.equal(r.stage, 0); assert.equal(r.court, 'customer'); assert.equal(r.late, false);
   const t = totals([r]);
-  assert.deepEqual(t.pipeline, { n: 1, volMin: 60000, volMax: 90000, revenue: 0 });
+  assert.deepEqual(t.pipeline, { n: 1, volMin: 60000, volMax: 90000, dayMin: 2000, dayMax: 3000, revenue: 0 });
   assert.equal(t.funnel[0].n, 1); assert.deepEqual(t.courts, { post: 0, customer: 1, third: 0 });
   assert.equal(customerRow({ id: 'l2', name: 'B', state: 'lead', ms: msOf('done', 'wait_us', 'todo', 'todo') }, null, {}, [], '2026-12-14').court, 'post');
   assert.equal(customerRow({ id: 'l3', name: 'C', state: 'lead', ms: msOf('wait_third', 'todo', 'todo', 'todo') }, null, {}, [], '2026-12-14').court, 'third');
@@ -254,4 +254,41 @@ test('הרשאות הצנרת: מכירות מזינה ורואה, חבר צוו
   const sales = { role: 'member', body: 'מכירות' }, body = { role: 'member', body: 'תבל' }, mg = { role: 'viewer', body: 'הנהלה' }, im = { role: 'manager', body: 'צוות היבוא' };
   assert.deepEqual([sales, body, mg, im].map(canSeePipeline), [true, false, true, true]);
   assert.deepEqual([sales, body, mg, im].map(canEditLead), [true, false, false, true]);
+});
+
+test('נפח יומי מתחלק לפעיל היום, צפוי ולא מאושר, לפי מצב הלקוח ורמת הודאות', () => {
+  const D = '2026-12-14', row = (l) => customerRow({ state: 'lead', ...l }, null, {}, [], D);
+  // פעיל שמסר נפח נוכחי ויעד עתידי: 1,000 היום, והיתרה עד 5,000 עד 7,000 לא מאושרת.
+  const growing = row({ id: 'a', name: 'גדל', ms: msOf('done', 'done', 'done', 'done'), vol_now: 1000, volm_min: 150000, volm_max: 210000, vol_conf: 'future' });
+  assert.deepEqual(growing.split, { active: [1000, 1000], expected: [0, 0], unconfirmed: [4000, 6000] });
+  // פעיל בלי נפח נוכחי: כל הטווח פעיל.
+  const live = row({ id: 'b', name: 'פעיל', ms: msOf('done', 'done', 'done', 'done'), volm_min: 90000, volm_max: 120000 });
+  assert.deepEqual(live.split, { active: [3000, 4000], expected: [0, 0], unconfirmed: [0, 0] });
+  // עוד לא עלה, נמסר מהלקוח: צפוי. ברירת המחדל של רמת הודאות היא "נמסר מהלקוח".
+  const firm = row({ id: 'c', name: 'צפוי', ms: msOf('done', 'wait_cust', 'todo', 'todo'), volm_min: 90000, volm_max: 90000 });
+  assert.equal(firm.conf, 'confirmed'); assert.deepEqual(firm.split, { active: [0, 0], expected: [3000, 3000], unconfirmed: [0, 0] });
+  // עוד לא עלה, ממתין לתשובה: לא מאושר.
+  const pend = row({ id: 'd', name: 'ממתין', ms: msOf('wait_cust', 'todo', 'todo', 'todo'), volm_min: 5000, volm_max: 5000, vol_conf: 'pending', waiting_on: 'הלקוח' });
+  assert.deepEqual(pend.split, { active: [0, 0], expected: [0, 0], unconfirmed: [167, 167] });
+  const t = totals([growing, live, firm, pend]);
+  assert.deepEqual(t.day, { active: { n: 2, min: 4000, max: 5000 }, expected: { n: 1, min: 3000, max: 3000 }, unconfirmed: { n: 2, min: 4167, max: 6167 } });
+  // ריכוזיות: שלושת הגדולים מתוך 7,000 + 4,000 + 3,000 + 167.
+  assert.deepEqual(t.top.names, ['גדל', 'פעיל', 'צפוי']); assert.equal(t.top.share, 99);
+  // לפי גורם: רק מי שעוד לא עלה לאוויר. אחראי של אבן הדרך, אחריו "ממתין אצל מי", אחריו המגרש.
+  assert.deepEqual(t.parties.map((p) => [p.name, p.n, p.dayMax]), [['אצל הלקוח', 1, 3000], ['הלקוח', 1, 167]]);
+});
+
+test('מה זז: שלבים שהושלמו, מעבר שלב באישור שער ואבני דרך שעודכנו, בלי מצב הפתיחה של לקוח', () => {
+  const p = { id: 'p1', name: 'פרויקט', start: '2026-11-01' };
+  const steps = { a1: { status: 'done', start: '2026-12-07', end: '2026-12-08' }, a2: { status: 'doing', start: '2026-12-09' }, g1: { approved_at: '2026-12-10' } };
+  const lead = { id: 'l1', name: 'פרויקט', project_id: 'p1', state: 'lead', created_at: '2026-12-01T08:00:00.000Z',
+    ms: JSON.stringify([{ status: 'done', updated: '2026-12-01' }, { status: 'wait_cust', updated: '2026-12-11' }, { status: 'todo', updated: '2026-12-12' }, { status: 'todo' }]) };
+  const rows = customers([lead], [p], () => steps, [], '2026-12-14');
+  const ev = movements(rows, () => steps);
+  assert.deepEqual(ev.map((e) => [e.d, e.kind]), [['2026-12-11', 'ms'], ['2026-12-10', 'gate'], ['2026-12-08', 'step']]);
+  assert.equal(ev[1].from, 1); assert.equal(ev[1].to, 2); assert.equal(ev[0].status, 'wait_cust');
+  assert.equal(movements(rows, () => steps, '2026-12-10').length, 2);
+  // שבוע מתחיל ביום ראשון. 14.12.2026 הוא יום שני, והשבוע שלו מתחיל ב-13.12.
+  const wk = weekly(ev, '2026-12-14', 3);
+  assert.deepEqual(wk, [{ start: '2026-11-29', steps: 0, ms: 0 }, { start: '2026-12-06', steps: 2, ms: 1 }, { start: '2026-12-13', steps: 0, ms: 0 }]);
 });

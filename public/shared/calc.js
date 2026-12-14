@@ -10,9 +10,12 @@ export function todayIL(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(now);
 }
 
+// יום בשבוע (0 ראשון עד 6 שבת) של תאריך YYYY-MM-DD, בחשבון על מספר הימים מאז 1.1.1970 (יום חמישי). בלי תלות באזור זמן.
+export const dayOfWeek = (d) => (((Math.floor(toMs(d) / 86400000) % 7) + 11) % 7);
+
 // ראשון עד חמישי, בלי חגים.
 export function isWorkday(d, holidays = []) {
-  const dow = new Date(toMs(d)).getUTCDay();
+  const dow = dayOfWeek(d);
   return dow <= 4 && !holidays.includes(d);
 }
 

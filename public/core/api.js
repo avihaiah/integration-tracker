@@ -238,7 +238,7 @@ export function createApi({ store, files, clock = systemClock, config = {} }) {
     if (!lib && !(await store.get('projects', pid))) return fail(404, 'פרויקט לא קיים');
     const replyTo = Number(up.replyTo) || null;
     let returnBody = null;
-    try { returnBody = decodeURIComponent(up.returnBody || '') || null; } catch {}
+    try { returnBody = decodeURIComponent(up.returnBody || '') || null; } catch { /* כותרת לא תקינה: נשארים בלי גוף חוזר */ }
     let orig = null;
     if (replyTo) {
       orig = await store.get('files', replyTo);
@@ -251,8 +251,8 @@ export function createApi({ store, files, clock = systemClock, config = {} }) {
       if (returnBody && (lib || !BODIES.includes(returnBody))) return fail(400, 'גוף לא מוכר');
     }
     let name = '';
-    try { name = decodeURIComponent(up.fileName || '').trim(); } catch {}
-    name = name.replace(/[\\/\u0000-\u001f"<>|:*?]/g, '_').slice(0, 150);
+    try { name = decodeURIComponent(up.fileName || '').trim(); } catch { /* שם לא תקין: נשאר ריק ונדחה בהמשך */ }
+    name = [...name].map((ch) => (ch < ' ' || '\\/"<>|:*?'.includes(ch) ? '_' : ch)).join('').slice(0, 150);
     const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
     if (!name || !FILE_EXT.includes(ext)) return fail(400, 'סוג הקובץ לא נתמך. אפשר לצרף: ' + FILE_EXT.join(', '));
     const bytes = up.bytes || new Uint8Array(0);

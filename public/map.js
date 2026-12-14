@@ -1,7 +1,7 @@
 // מפת הנתיב, תצוגת ציר זמן: מסלול לכל גוף, ימים קלנדריים מימין לשמאל.
 // גרסה נקייה (15.11.2026): שם קצר ליד הפס, קווי תלות ותכנון מקורי רק לפי בחירה, משימות מקבילות מקופלות.
 import { STEPS, PAR, CUSTOMER, PHASES, def } from '/shared/model.js';
-import { schedule, isWorkday, endAfter, nextWorkday, eff, canStart, zone, elapsed } from '/shared/calc.js';
+import { schedule, isWorkday, dayOfWeek, endAfter, nextWorkday, eff, canStart, zone, elapsed } from '/shared/calc.js';
 
 const DOW = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
 const DAY = 86400000, LH = 44, HEAD = 128;
@@ -106,7 +106,7 @@ export function mapTime(project, st, holidays, today, o = {}) {
   const tc = ms(today) >= d0 && ms(today) <= dEnd ? col(today) : -1, axis = [], shade = [];
   let last = -9;
   for (let c = 0; c < N; c++) {
-    const d = iso(d0 + c * DAY), dow = new Date(ms(d)).getUTCDay();
+    const d = iso(d0 + c * DAY), dow = dayOfWeek(d);
     if (!isWorkday(d, holidays)) shade.push(`<i class="twe" style="right:${c * PPD}px;width:${PPD}px"></i>`);
     if (c === tc) continue;
     if ((dow === 0 || c === 1 || Number(d.slice(8)) === 1) && (c - last) * PPD >= 60 && (tc < 0 || Math.abs(c - tc) * PPD >= 78)) { axis.push(`<span class="tax" style="right:${c * PPD + 2}px">${DOW[dow]}׳ ${dm(d)}</span>`); last = c; }

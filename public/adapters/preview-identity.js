@@ -12,7 +12,7 @@ function switchButton() {
 
 export function pickPreviewUser(root, pv, { managerEmail }) {
   let saved = null;
-  try { saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch {}
+  try { saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch { /* ערך שמור פגום: מתחילים בלי משתמש שמור */ }
   if (saved?.email) { switchButton(); return Promise.resolve(saved); }
   return new Promise((resolve) => {
     const choose = (who) => { sessionStorage.setItem(KEY, JSON.stringify(who)); root.innerHTML = ''; switchButton(); resolve(who); };

@@ -1,5 +1,5 @@
 import { STEPS, PAR, BODIES, PHASES, ROLES, CUSTOMER, IMPORT, def, canEdit, holder, nextHop, applyPlan, defaultPlan } from '/shared/model.js';
-import { baseUs, eff, endAfter, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, autofill, workdays } from '/shared/calc.js';
+import { baseUs, eff, schedule, summary, zone, elapsed, canStart, gateState, isComplete, quietDays, isStuck, needsReminder, risks, autofill, workdays } from '/shared/calc.js';
 import { mapTime } from '/map.js';
 import { MILESTONES, MS_STATUS, COURTS, MIXES, MANAGER_ONLY_MS, msClosed, canSeePipeline, canEditLead, customers, totals } from '/shared/pipeline.js';
 import { MODE } from '/config.js';
@@ -22,25 +22,28 @@ function toast(msg, err, undo) {
   t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button id="toastundo">ביטול</button>' : ''}`; t.className = 'show' + (err ? ' err' : '');
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = ''), err ? 6000 : undo ? 7000 : 2800);
 }
+// Escape (ובנייד גם "חזרה") דרך CloseWatcher של הדפדפן, בלי להאזין ישירות למקלדת. מחזיר פונקציה שמבטלת את ההאזנה.
+// בדפדפן שאין בו CloseWatcher סוגרים בלחיצה על הכפתור או מחוץ לחלון.
+const onEsc = (fn) => { if (!('CloseWatcher' in window)) return () => {}; const w = new window.CloseWatcher(); w.onclose = fn; return () => w.destroy(); };
 // פרויקט חדש מתוך מסך הבית: חלונית קטנה עם שם ותאריך, בלי לעבור לעמוד הניהול.
 function newProjectDialog() {
   const d = document.createElement('div'); d.className = 'dlgwrap';
   d.innerHTML = `<form class="dlg" role="dialog" aria-modal="true" aria-label="פרויקט חדש"><b>פרויקט חדש</b><label>שם הלקוח או הפרויקט<input type="text" name="name" required maxlength="80"></label><label>תאריך פתיחה<input type="date" name="start" required value="${S.today}"></label><p>אם הפרויקט כבר רץ, אפשר לבחור תאריך עבר ולהשלים את השלבים ב"הזנה בדיעבד".</p><div class="row"><button class="btn primary">פתיחה</button><button type="button" class="btn" data-no>ביטול</button></div></form>`;
-  const done = () => { d.remove(); document.removeEventListener('keydown', key); };
-  const key = (e) => { if (e.key === 'Escape') done(); };
+  const done = () => { d.remove(); offEsc(); };
+  const offEsc = onEsc(() => done());
   d.addEventListener('click', (e) => { if (e.target.dataset.no !== undefined || e.target === d) done(); });
   d.addEventListener('submit', (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); done(); act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; S.drawer = ''; }, 'הפרויקט נפתח'); });
-  document.addEventListener('keydown', key); document.body.appendChild(d); d.querySelector('input').focus();
+  document.body.appendChild(d); d.querySelector('input').focus();
 }
 // חלון אישור של המערכת, במקום החלון של הדפדפן.
 function ask(title, text, okLabel = 'אישור') {
   return new Promise((res) => {
     const d = document.createElement('div'); d.className = 'dlgwrap';
     d.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true" aria-label="${esc(title)}"><b>${esc(title)}</b>${text ? `<p>${esc(text)}</p>` : ''}<div class="row"><button class="btn primary" data-ok>${esc(okLabel)}</button><button class="btn" data-no>ביטול</button></div></div>`;
-    const done = (v) => { d.remove(); document.removeEventListener('keydown', key); res(v); };
-    const key = (e) => { if (e.key === 'Escape') done(false); };
+    const done = (v) => { d.remove(); offEsc(); res(v); };
+    const offEsc = onEsc(() => done(false));
     d.addEventListener('click', (e) => { if (e.target.dataset.ok !== undefined) done(true); else if (e.target.dataset.no !== undefined || e.target === d) done(false); });
-    document.addEventListener('keydown', key); document.body.appendChild(d); d.querySelector('[data-ok]').focus();
+    document.body.appendChild(d); d.querySelector('[data-ok]').focus();
   });
 }
 document.addEventListener('click', (e) => {
@@ -97,7 +100,7 @@ function applyView() {
   S.allSteps = S.allReal; S.users = S.viewAs.role === 'manager' ? S.usersReal : []; S.feedback = null; S.nudge = []; S.leads = canSeePipeline(S.user) ? S.leadsReal : [];
 }
 function setView(v) {
-  S.viewAs = v; v ? sessionStorage.setItem('it.viewas', JSON.stringify(v)) : sessionStorage.removeItem('it.viewas');
+  S.viewAs = v; if (v) sessionStorage.setItem('it.viewas', JSON.stringify(v)); else sessionStorage.removeItem('it.viewas');
   applyView(); S.retro = null; S.planEdit = ''; if (S.tab === 'retro') S.tab = 'now'; render();
 }
 function viewBar() {
@@ -134,7 +137,7 @@ function readHash() {
 let urlReady = false;
 function syncUrl() {
   const h = hashOf();
-  if (location.hash !== h) urlReady && location.hash ? history.pushState(null, '', h) : history.replaceState(null, '', h);
+  if (location.hash !== h) { if (urlReady && location.hash) history.pushState(null, '', h); else history.replaceState(null, '', h); }
   urlReady = true;
 }
 { const h0 = readHash(); if (h0) { if (h0.pid) S.pid = h0.pid; S.tab = h0.tab; S.drawer = h0.drawer; } }
@@ -245,6 +248,7 @@ function render() {
   document.title = (nWait ? `(${nWait}) ` : '') + 'מעקב אינטגרציה';
   syncUrl();
   tourPos();
+  syncEsc();
 }
 
 // ---- מסך הבית: מה מחכה למשתמש בכל הפרויקטים, וקובייה לכל פרויקט ----
@@ -329,7 +333,7 @@ function tourSteps() {
 }
 function tourShow(i) {
   const steps = tourSteps();
-  T.i = Math.max(0, Math.min(i, steps.length - 1));
+  T.i = Math.max(0, Math.min(i, steps.length - 1)); syncEsc();
   const st0 = steps[T.i];
   if (st0.tab && S.tab !== st0.tab) { S.tab = st0.tab; render(); }
   let el = document.getElementById('tour');
@@ -353,7 +357,7 @@ function tourPos() {
   const below = r.bottom + 14, top = below + 230 > innerHeight ? Math.max(12, r.top - 244) : below;
   card.style.cssText = `left:${left}px;top:${top}px;width:${w}px`;
 }
-function tourClose() { document.getElementById('tour')?.remove(); T.i = -1; }
+function tourClose() { document.getElementById('tour')?.remove(); T.i = -1; syncEsc(); }
 document.addEventListener('click', (e) => {
   const a = e.target.dataset?.tour;
   if (!a) return;
@@ -362,7 +366,13 @@ document.addEventListener('click', (e) => {
   if (a === 'skip') { call('POST', '/me/guide', { done: true }).then(() => { S.user.guide_done = 1; toast('המדריך לא יוצג שוב. אפשר לפתוח אותו בלחצן "מדריך"'); }).catch((err) => toast(err.message, true)); }
   tourClose();
 });
-document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (T.i >= 0) return tourClose(); if (S.drawer && !document.querySelector('.dlgwrap')) { S.drawer = ''; render(); } });
+// Escape סוגר את המדריך, ואם הוא סגור את המגירה. ההאזנה קיימת רק כשיש מה לסגור, כדי לא לבלוע "חזרה" בנייד.
+let escOff = null;
+function syncEsc() {
+  const need = T.i >= 0 || !!S.drawer;
+  if (need && !escOff) escOff = onEsc(() => { escOff = null; if (T.i >= 0) tourClose(); else if (S.drawer) { S.drawer = ''; render(); } });
+  else if (!need && escOff) { escOff(); escOff = null; }
+}
 addEventListener('resize', tourPos);
 function tourAuto() {
   if (T.shown || S.viewAs || S.user.guide_done) return;
@@ -408,22 +418,9 @@ const log = () => S.data?.log || [];
 const kb = (n) => (n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(1) + 'MB');
 // קבצים מצורפים לשלב. כולם מורידים. מנהל האינטגרציה מצרף ומסיר, והגוף שהתבקש מחזיר קובץ מלא.
 const canReturn = (f) => S.user.role === 'manager' || (S.user.role === 'member' && S.user.body === f.return_body);
-const fileLink = (f) => `<a href="/api/files/${f.id}" title="${esc(f.by || '')}, ${fmt(f.at.slice(0, 10))}">${esc(f.name)}</a> <span class="when">${kb(f.size)}</span>`;
 const delBtn = (f) => (S.user.role === 'manager' ? ` <button class="x" data-delfile="${f.id}" data-name="${esc(f.name)}" aria-label="הסרת הקובץ ${esc(f.name)}">×</button>` : '');
 const upBtn = (label, sid, extra = '') => `<label class="btn small attach">${label}<input type="file" hidden data-upload="${sid}" ${extra}></label>`;
-function fileChip(f, all) {
-  const replies = all.filter((x) => x.reply_to === f.id);
-  const wait = f.return_body && !replies.length;
-  return `<span class="file ${wait ? 'wait' : ''}">${fileLink(f)}${f.return_body ? ` <span class="badge ${wait ? 'buf' : 'ok'}">${wait ? 'ממתין להשלמה מ' + esc(f.return_body) : 'הוחזר'}</span>` : ''}${delBtn(f)}${f.return_body && canReturn(f) ? ' ' + upBtn(replies.length ? 'החזרת גרסה נוספת' : 'החזרת קובץ מלא', f.step_id, `data-reply="${f.id}"`) : ''}</span>`
-    + replies.map((r) => `<span class="file reply">↩ ${fileLink(r)}${delBtn(r)}</span>`).join('');
-}
 const fillTarget = (sid) => { const d = def(sid); return d && d.side === 'us' ? d.body : 'צוות היבוא'; };
-// תצוגה מקוצרת לטבלת "כל השלבים".
-function filesOf(sid, compact) {
-  const all = (S.data?.files || []).filter((f) => f.step_id === sid), mgr = S.user.role === 'manager';
-  if (!all.length && !mgr) return '';
-  return `<div class="files" data-files="${sid}">${all.filter((f) => !f.reply_to).map((f) => fileChip(f, all)).join('')}${mgr ? upBtn('צירוף', sid) + (sid === 'projlog' ? '' : upBtn('למילוי', sid, `data-return="${esc(fillTarget(sid))}"`)) : ''}</div>`;
-}
 const stamp = (f) => `${esc(f.by || '')}, ${fmt(f.at.slice(0, 10))}`;
 // תצוגה מלאה בכרטיס השלב: שני אזורים נפרדים. קבצים למילוי והחזרה (עם מצב ומי עדכן לאחרונה), ומסמכים מצורפים.
 function fileBlock(sid) {
@@ -516,7 +513,7 @@ function custLine(s, cur, el) {
 function reminderText(s, cur, el) {
   return `היי, תזכורת לגבי האינטגרציה של ${S.data.project.name}. השלב "${s.name}" פתוח כבר ${days(el)}, והתכנון היה ${plan(s)}. אשמח לעדכון מה המצב ומתי צפוי להסתיים. תודה`;
 }
-function remindRow(s, cur, el) {
+function remindRow(s, cur) {
   if (!needsReminder(s, cur, log(), S.holidays, S.today)) return '';
   return `<div class="row remind"><span>${days(quietDays(s.id, cur, log(), S.holidays, S.today))} בלי עדכון.</span><button class="btn small" data-act="remind">העתקת נוסח תזכורת</button><button class="btn small" data-act="reminded">שלחתי, לרשום ביומן</button></div>`;
 }
@@ -541,11 +538,6 @@ function urgency(s, steps = st(), start = S.data.project.start) {
   const since = s.deps.map((d) => steps[d]?.end || steps[d]?.approved_at).filter(Boolean).sort().pop() || start;
   const w = Math.max(0, workdays(since, S.today, S.holidays) - 1);
   return { level: w >= 2 ? 2 : w >= 1 ? 1 : 0, text: w ? `מחכה להתחלה כבר ${days(w)}` : 'נפתח היום' };
-}
-function urgencyChip(s) {
-  const u = urgency(s);
-  if (!u.text) return '';
-  return `<div class="urg l${u.level}">${u.level === 2 ? '<span class="dot"></span>דחוף · ' : ''}${u.text}</div>`;
 }
 // ---- תבנית מייל מוכנה לשלב ----
 const tplOf = (sid) => S.templates.find((t) => t.step_id === sid);
@@ -587,10 +579,10 @@ function taskCard(s) {
     <div class="taskbody">
       <div><div class="kicker">${gate ? 'שער' : `שלב ${stepNo(s)} מתוך ${REAL.length}`} · ${PHASES[s.phase]}${s.side === 'cust' ? ' · זמן המתנה ללקוח, מעדכן מנהל האינטגרציה' : ''}</div><h3>${esc(s.name)}</h3></div>
       <div class="pills">${pills}</div>
-      ${gate ? '' : custLine(s, cur, el)}${edit && !gate ? remindRow(s, cur, el) : ''}${gate ? '' : mailBtn(s)}
+      ${gate ? '' : custLine(s, cur, el)}${edit && !gate ? remindRow(s, cur) : ''}${gate ? '' : mailBtn(s)}
       <div class="row">${actions}</div>
       ${fill.map((f) => `<div class="fillstrip">${I2.file}<div class="grow"><b>קובץ שמחכה למילוי:</b> ${esc(f.name)}<div class="when">צורף על ידי ${stamp(f)}</div></div><a class="btn" href="/api/files/${f.id}">הורדה</a>${upBtn('העלאת הקובץ המלא', s.id, `data-reply="${f.id}"`).replace('btn small', 'btn')}</div>`).join('')}
-      ${S.user.role === 'viewer' ? '' : `<div class="lognote"><input type="text" data-note placeholder="${custWait(s) ? 'עדכון ליומן: פנייה ללקוח, מה הוא ענה' : 'עדכון ליומן: מה קרה בשלב הזה?'}" aria-label="עדכון ליומן לשלב ${esc(s.name)}"><button class="btn" data-act="note">הוספה ליומן</button></div>`}
+      ${S.user.role === 'viewer' ? '' : `<div class="lognote"><form class="inlf"><input type="text" data-note placeholder="${custWait(s) ? 'עדכון ליומן: פנייה ללקוח, מה הוא ענה' : 'עדכון ליומן: מה קרה בשלב הזה?'}" aria-label="עדכון ליומן לשלב ${esc(s.name)}"></form><button class="btn" data-act="note">הוספה ליומן</button></div>`}
       ${lastNote ? `<div class="lastlog"><b>עדכון אחרון:</b> ${esc(lastNote.t)} <span class="when">${fmt(lastNote.d)} · ${esc(lastNote.by || '')}</span></div>` : ''}
       <div class="taskicons"><button data-open-step="${s.id}" data-dtab="log">${I2.note}כל הפעילות${nNotes ? ` (${nNotes})` : ''}</button><button data-open-step="${s.id}" data-dtab="files">${I2.clip}קבצים${nFiles ? ` (${nFiles})` : ''}</button><button data-open-step="${s.id}" data-dtab="log">${I2.more}עוד פעולות</button></div>
       ${nextAfter(s) ? `<div class="after">${esc(nextAfter(s))}</div>` : ''}
@@ -626,7 +618,7 @@ function viewNow() {
   // יומן הפרויקט: שדה כתיבה בולט ושני העדכונים הכלליים האחרונים, מיד אחרי המשימות.
   const gen = log().filter((l) => l.ref === 'projlog' && (l.kind === 'note' || !l.kind));
   const jbox = viewer ? '' : `<section class="jcard" aria-label="יומן הפרויקט"><div class="jhead"><b>יומן הפרויקט</b><span class="when">עדכון כללי שכולם רואים: שיחה עם הלקוח, החלטה, עיכוב, משהו שכדאי שיידעו</span></div>
-    <div class="row"><input type="text" class="grow" id="qnote" placeholder="מה חדש בפרויקט?" aria-label="עדכון כללי ליומן הפרויקט"><button class="btn primary" id="qsave">הוספה ליומן</button></div>
+    <div class="row"><form class="inlf"><input type="text" class="grow" id="qnote" placeholder="מה חדש בפרויקט?" aria-label="עדכון כללי ליומן הפרויקט"></form><button class="btn primary" id="qsave">הוספה ליומן</button></div>
     ${gen.length ? `<ul class="timeline mini">${gen.slice(0, 2).map((l) => `<li><i></i><div><div>${esc(l.t)}</div><div class="when">${fmt(l.d)} · ${esc(l.by || '')}</div></div></li>`).join('')}</ul>` : '<div class="when">עוד אין עדכונים כלליים. העדכון הראשון שלך יופיע כאן.</div>'}
     <button class="linkbtn" data-tab="log">לכל היומן${log().length ? ` (${log().length})` : ''}</button></section>`;
   const journal0 = closed ? '' : jbox, journal = closed || !rest.length ? jbox : '';
@@ -664,7 +656,7 @@ function drawer() {
   const dot = { status: 'ok', gate: 'ok', file: 'buf', ball: 'cust', undo: 'over', plan: 'buf' };
   const body = tab === 'files' ? (fileBlock(s.id) || '<div class="when">אין קבצים בשלב הזה.</div>')
     : tab === 'mail' ? mailBtn(s).replace('<details class="mailtpl">', '<details class="mailtpl" open>')
-    : `${S.user.role === 'viewer' ? '' : `<div class="row"><input type="text" class="grow" placeholder="${s.side === 'cust' && status === 'doing' ? 'תיעוד פנייה ללקוח' : 'מה חדש בשלב הזה?'}" aria-label="הערה חדשה" data-note><button class="btn" data-act="note">שמירה</button></div>`}
+    : `${S.user.role === 'viewer' ? '' : `<div class="row"><form class="inlf"><input type="text" class="grow" placeholder="${s.side === 'cust' && status === 'doing' ? 'תיעוד פנייה ללקוח' : 'מה חדש בשלב הזה?'}" aria-label="הערה חדשה" data-note></form><button class="btn" data-act="note">שמירה</button></div>`}
       ${entries.length ? `<ul class="timeline">${entries.map((l) => `<li><i class="${dot[l.kind] || ''}"></i><div><div>${esc(l.t)}</div><div class="when">${fmt(l.d)} · ${esc(l.by || '')}</div></div></li>`).join('')}</ul>` : '<div class="when">עוד אין פעילות בשלב הזה.</div>'}`;
   return `<div class="drawerwrap"><div class="backdrop" data-drawerclose></div>
     <aside class="drawer" data-step="${s.id}" role="dialog" aria-modal="true" aria-label="פרטי השלב ${esc(s.name)}">
@@ -693,7 +685,7 @@ function viewPhases() {
   const cols = ph.map((x) => {
     const list = STEPS.filter((s) => s.phase === x.i), from = list.map((s) => R[s.id].start).sort()[0], to = list.map((s) => R[s.id].end).sort().pop();
     const groups = [];
-    for (const s of list) { const k = s.side === 'gate' ? 'g' + s.id : s.deps.join(','), g = groups[groups.length - 1]; g && g.k === k ? g.items.push(s) : groups.push({ k, items: [s] }); }
+    for (const s of list) { const k = s.side === 'gate' ? 'g' + s.id : s.deps.join(','), g = groups[groups.length - 1]; if (g && g.k === k) g.items.push(s); else groups.push({ k, items: [s] }); }
     const stations = groups.map((g) => {
       if (g.items.length === 1) { const s = g.items[0]; return `<li><button class="stn" data-open-step="${s.id}"><i class="sdot ${dot(s)}"></i><span class="grow"><b>${esc(s.name)}</b><span class="when">${esc(who(s))} · ${sub(s)}</span></span></button></li>`; }
       const same = g.items.every((s) => s.short === g.items[0].short), all = (f) => g.items.every(f), any = (f) => g.items.some(f), stat = (s) => st()[s.id]?.status;
@@ -919,8 +911,8 @@ function leadDialog(r) {
     </fieldset>
     ${mgr && l.id && !p ? `<div class="convert"><label>פתיחת פרויקט אינטגרציה במערכת, מתאריך<input type="date" name="start" value="${S.today}"></label><button type="button" class="btn" data-convert>הפך לאינטגרציה</button></div>` : ''}
     <div class="row">${can ? '<button class="btn primary">שמירה</button>' : ''}<button type="button" class="btn" data-no>${can ? 'ביטול' : 'סגירה'}</button><span class="grow"></span>${mgr && l.id && !p ? '<button type="button" class="btn small" data-dellead>מחיקת הלקוח</button>' : ''}</div></form>`;
-  const done = () => { d.remove(); document.removeEventListener('keydown', key); };
-  const key = (e) => { if (e.key === 'Escape') done(); };
+  const done = () => { d.remove(); offEsc(); };
+  const offEsc = onEsc(() => done());
   const form = d.querySelector('form');
   const payload = () => {
     const f = Object.fromEntries(new FormData(form)), out = { ms: [] };
@@ -929,7 +921,6 @@ function leadDialog(r) {
     out.state = f.dropped ? 'dropped' : 'lead'; if (p) out.project_id = p.id;
     return out;
   };
-  const save = () => (l.id ? call('PUT', '/leads/' + l.id, payload()) : call('POST', '/leads', payload()));
   d.addEventListener('click', (e) => {
     if (e.target.dataset.no !== undefined || e.target === d) return done();
     if (e.target.dataset.convert !== undefined) {
@@ -941,7 +932,7 @@ function leadDialog(r) {
     if (e.target.dataset.dellead !== undefined) { done(); return ask(`למחוק את הלקוח "${l.name}"?`, 'כל הנתונים שלו יימחקו. אם הוא רק לא הבשיל, עדיף לסמן "ירד מהפרק".', 'מחיקה').then((ok) => ok && act(() => call('DELETE', '/leads/' + l.id), 'הלקוח נמחק')); }
   });
   d.addEventListener('submit', (e) => { e.preventDefault(); const body = payload(), go = () => (l.id ? call('PUT', '/leads/' + l.id, body) : call('POST', '/leads', body)); done(); act(go, 'נשמר'); });
-  document.addEventListener('keydown', key); document.body.appendChild(d); (d.querySelector('input:not([disabled])') || d.querySelector('[data-no]')).focus();
+  document.body.appendChild(d); (d.querySelector('input:not([disabled])') || d.querySelector('[data-no]')).focus();
 }
 function statusText() {
   const p = S.data.project, sum = summary(p, st(), S.holidays, S.today);
@@ -1036,7 +1027,7 @@ app.addEventListener('click', (e) => {
   if (t.dataset.filter) { S.stepFilter = t.dataset.filter; return render(); }
   if (t.dataset.hint) { localStorage.setItem('it.hint.' + t.dataset.hint, '1'); return render(); }
   const phb = t.closest('[data-phase]');
-  if (phb) { const k = Number(phb.dataset.phase); S.openPh.has(k) ? S.openPh.delete(k) : S.openPh.add(k); return render(); }
+  if (phb) { const k = Number(phb.dataset.phase); if (S.openPh.has(k)) S.openPh.delete(k); else S.openPh.add(k); return render(); }
   const os = t.closest('[data-open-step]');
   if (os) { e.preventDefault(); S.drawer = os.dataset.openStep; S.dtab = os.dataset.dtab || 'log'; render(); document.querySelector('.drawer [data-drawerclose]')?.focus(); return; }
   const nav = t.closest('[data-tab]');
@@ -1148,6 +1139,8 @@ app.addEventListener('change', (e) => {
 
 app.addEventListener('submit', (e) => {
   e.preventDefault();
+  // Enter בשדה של עדכון ליומן: טופס עם שדה יחיד, והשליחה שלו לוחצת על כפתור השמירה שלצידו.
+  if (e.target.classList.contains('inlf')) return (e.target.querySelector('#qnote') ? document.getElementById('qsave') : e.target.parentElement.querySelector('[data-act=note]')).click();
   const f = Object.fromEntries(new FormData(e.target));
   if (e.target.id === 'newproj') return act(async () => { const r = await call('POST', '/projects', f); S.pid = r.id; localStorage.setItem('it.pid', r.id); S.tab = 'now'; }, 'הפרויקט נפתח');
   if (e.target.id === 'baseplan') {
@@ -1165,18 +1158,12 @@ app.addEventListener('submit', (e) => {
   if (e.target.id === 'newhol') return act(() => call('PUT', '/holidays', { holidays: [...S.holidays, f.d] }), 'עודכן');
 });
 
-app.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter') return;
-  if (e.target.id === 'qnote') document.getElementById('qsave').click();
-  if (e.target.dataset.note !== undefined) e.target.parentElement.querySelector('[data-act=note]').click();
-});
-
 // רענון שקט כל חצי דקה, רק כשלא מקלידים.
 // מצב קופיילוט: כל קריאה לנתונים עולה כסף, ולכן אין רענון קבוע. רענון כשחוזרים לחלון אחרי שתי דקות לפחות, ובלחצן "רענון".
 const quietNow = () => { const a = document.activeElement; return !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) && !document.querySelector('details[open]') && S.tab !== 'retro' && T.i < 0; };
 let loadedAt = 0;
 if (!COPILOT) setInterval(() => {
-  if ((S.pid || S.tab === 'home') && document.visibilityState === 'visible' && quietNow()) (S.tab === 'home' ? refreshAll() : loadProject(true));
+  if ((S.pid || S.tab === 'home') && document.visibilityState === 'visible' && quietNow()) { if (S.tab === 'home') refreshAll(); else loadProject(true); }
 }, 30000);
 else {
   const back = () => {

@@ -25,7 +25,7 @@ const n = (x) => (Number.isFinite(x) ? x : null);
 
 // רשומת לקוח אחידה. רשומות מהגרסה הראשונה (13.12.2026) שמרו שלושה סטטוסים ונפח יומי, והן מתורגמות כאן.
 export function normalizeLead(l) {
-  let ms = null;
+  let ms;
   try { ms = typeof l.ms === 'string' ? JSON.parse(l.ms) : l.ms; } catch { ms = null; }
   if (!Array.isArray(ms) || ms.length !== 4) {
     ms = [{ status: l.commercial || 'doing' }, { status: l.contract || 'todo' }, { status: 'todo' }, { status: l.live_at ? 'done' : 'todo' }];

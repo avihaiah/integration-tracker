@@ -452,3 +452,5 @@ button.stn:hover { background: var(--bg); } .stn.grp { cursor: default; } .stn >
 .pvtools { display: flex; gap: .5rem; justify-content: center; flex-wrap: wrap; margin-top: .75rem; }
 .pvswitch { position: fixed; bottom: 3.1rem; left: .75rem; z-index: 20; opacity: .65; font-size: .82rem; } .pvswitch:hover { opacity: 1; }
 @media (max-width: 820px) { .pvswitch { bottom: calc(72px + 2.4rem); } }
+/* שדה עדכון ליומן עטוף בטופס כדי ש-Enter ישלח. הטופס עצמו שקוף לפריסה. */
+form.inlf { display: contents; }
